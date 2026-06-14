@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // pipelinesSubdir + policiesSubdir are the conventional layout inside a
@@ -19,6 +21,7 @@ import (
 const (
 	pipelinesSubdir = "pipelines"
 	policiesSubdir  = "policies"
+	configFile      = "config.yaml"
 )
 
 // FilesystemProvider treats every top-level subdirectory of Root as one
@@ -160,6 +163,35 @@ func (p *FilesystemProvider) Apps(ref Ref) (map[string]AppCartridge, error) {
 				ErrInvalidApp, app.Manifest.ID, existing.BasePath, app.BasePath)
 		}
 		out[app.Manifest.ID] = app
+	}
+	return out, nil
+}
+
+// Config implements Provider.
+//
+// Reads the cartridge's root config.yaml and parses it into a
+// section → key → raw-value fragment. A missing file is not an error —
+// it yields an empty (non-nil) fragment, which is the common case
+// (most cartridges carry no tunable config).
+func (p *FilesystemProvider) Config(ref Ref) (ConfigFragment, error) {
+	root, err := p.Materialize(ref)
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(root, configFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return ConfigFragment{}, nil
+		}
+		return nil, fmt.Errorf("cartridges: read %q: %w", path, err)
+	}
+	out := ConfigFragment{}
+	if err := yaml.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrInvalidConfig, path, err)
+	}
+	if out == nil {
+		out = ConfigFragment{}
 	}
 	return out, nil
 }

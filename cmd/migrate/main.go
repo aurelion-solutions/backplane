@@ -26,8 +26,8 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/core/config"
 	"github.com/aurelion-solutions/backplane/internal/core/logger"
 	"github.com/aurelion-solutions/backplane/internal/core/postgres"
-	"github.com/aurelion-solutions/backplane/internal/migrations"
 	"github.com/aurelion-solutions/backplane/internal/platform/secretmanagers"
+	"github.com/aurelion-solutions/backplane/ops/db/migrations"
 	"github.com/joho/godotenv"
 	"github.com/uptrace/bun/migrate"
 )

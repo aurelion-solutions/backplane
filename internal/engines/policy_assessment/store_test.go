@@ -25,6 +25,13 @@ func (s *stubProvider) Pipelines(_ cartridges.Ref) ([]string, error) { return ni
 func (s *stubProvider) Apps(_ cartridges.Ref) (map[string]cartridges.AppCartridge, error) {
 	return nil, nil
 }
+func (s *stubProvider) Config(_ cartridges.Ref) (cartridges.ConfigFragment, error) {
+	return cartridges.ConfigFragment{}, nil
+}
+
+func (s *stubProvider) Clients(_ cartridges.Ref) (map[string]cartridges.ClientManifest, error) {
+	return map[string]cartridges.ClientManifest{}, nil
+}
 
 func TestStore_SelectByFacets(t *testing.T) {
 	store := NewStore()

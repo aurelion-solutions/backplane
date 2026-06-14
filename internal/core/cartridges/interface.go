@@ -14,6 +14,19 @@ var ErrNotFound = errors.New("cartridges: not found")
 // parse or violates the manifest contract.
 var ErrInvalidManifest = errors.New("cartridges: invalid manifest")
 
+// ErrInvalidConfig is returned when a cartridge's config.yaml is present
+// but cannot be parsed into a ConfigFragment.
+var ErrInvalidConfig = errors.New("cartridges: invalid config.yaml")
+
+// ConfigFragment is a cartridge's raw tunable-config contribution: the
+// parsed body of its config.yaml, keyed section → key → raw value.
+//
+// It is deliberately untyped — the cartridges layer parses YAML but does
+// not interpret it. The tunables resolver (internal/core/tunables) owns
+// schema, defaults, coercion, and provenance. An absent config.yaml
+// yields an empty (non-nil) fragment.
+type ConfigFragment map[string]map[string]any
+
 // Ref is the logical identifier of a cartridge.
 //
 // ID is the cartridge's stable name — the top-level directory under the
@@ -65,4 +78,20 @@ type Provider interface {
 	// Returns ErrNotFound if ref.ID is unknown. Returns an empty map
 	// when the bundle has no apps/ directory.
 	Apps(ref Ref) (map[string]AppCartridge, error)
+
+	// Config returns the cartridge's tunable-config fragment — the
+	// parsed body of its root config.yaml. Returns an empty (non-nil)
+	// fragment when the cartridge has no config.yaml.
+	//
+	// Returns ErrNotFound if ref.ID is unknown, ErrInvalidConfig when
+	// config.yaml is present but unparseable.
+	Config(ref Ref) (ConfigFragment, error)
+
+	// Clients returns client_id → manifest for every clients/*.yaml in the
+	// bundle — OAuth clients registered as config-as-code. Returns an empty
+	// map when the bundle has no clients/ directory.
+	//
+	// Returns ErrNotFound if ref.ID is unknown, ErrInvalidClient when a
+	// clients/*.yaml is present but unparseable / missing client_id.
+	Clients(ref Ref) (map[string]ClientManifest, error)
 }

@@ -208,6 +208,13 @@ func (s *stubCartridgeProvider) Pipelines(_ cartridges.Ref) ([]string, error) { 
 func (s *stubCartridgeProvider) Apps(_ cartridges.Ref) (map[string]cartridges.AppCartridge, error) {
 	return nil, nil
 }
+func (s *stubCartridgeProvider) Config(_ cartridges.Ref) (cartridges.ConfigFragment, error) {
+	return cartridges.ConfigFragment{}, nil
+}
+
+func (s *stubCartridgeProvider) Clients(_ cartridges.Ref) (map[string]cartridges.ClientManifest, error) {
+	return map[string]cartridges.ClientManifest{}, nil
+}
 
 // -------- OPA store builder --------
 

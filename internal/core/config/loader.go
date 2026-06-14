@@ -39,12 +39,27 @@ func Load(sm secretmanagers.Manager) (*Settings, error) {
 	if err != nil {
 		return nil, err
 	}
+	oauthCfg, err := loadOAuth(sm)
+	if err != nil {
+		return nil, err
+	}
+	mfaCfg, err := loadMFA(sm)
+	if err != nil {
+		return nil, err
+	}
+	mailCfg, err := loadMail(sm)
+	if err != nil {
+		return nil, err
+	}
 	return &Settings{
 		Postgres:   pg,
 		RabbitMQ:   rmq,
 		App:        app,
 		Cartridges: cart,
 		LLM:        llmCfg,
+		OAuth:      oauthCfg,
+		MFA:        mfaCfg,
+		Mail:       mailCfg,
 	}, nil
 }
 

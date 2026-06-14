@@ -1,0 +1,230 @@
+// SPDX-FileCopyrightText: 2026 Michael Abramovich
+//
+// SPDX-License-Identifier: BUSL-1.1
+
+package auth_oauth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/lestrrat-go/jwx/v3/jwt"
+)
+
+// Authorize validates an authorization request from a human who already
+// holds an SSO session (the transport resolved SubjectID / SubjectUsername
+// before calling), mints a single-use code bound to the client, the exact
+// redirect_uri, the PKCE challenge, the granted scope, and the OIDC nonce,
+// persists its hash, and returns what the transport needs to redirect the
+// browser back to the client.
+//
+// Validation order matters: client identity and redirect_uri are checked
+// first because a bad client_id or an unregistered redirect_uri is FATAL —
+// the server must never redirect to an unvalidated URI. Everything after a
+// valid redirect_uri is a *redirectable* error (the transport sends the
+// RFC 6749 §4.1.2.1 error back to the client with state).
+func (s *Service) Authorize(ctx context.Context, req AuthorizeRequest) (*AuthorizeResult, error) {
+	c, err := s.clients.Lookup(ctx, req.TenantID, req.ClientID)
+	if err != nil {
+		return nil, ErrInvalidClient
+	}
+	if !redirectRegistered(c.RedirectURIs, req.RedirectURI) {
+		return nil, ErrInvalidRedirectURI
+	}
+	// --- past here, errors are redirectable back to the client ---
+	if req.ResponseType != ResponseTypeCode {
+		return nil, ErrUnsupportedResponseType
+	}
+	if !contains(c.GrantTypes, GrantAuthorizationCode) {
+		return nil, ErrUnauthorizedClient
+	}
+	// OAuth 2.1 mandates PKCE for every authorization-code flow; only S256.
+	if req.CodeChallenge == "" || req.CodeChallengeMethod != pkceMethodS256 {
+		return nil, ErrInvalidRequest
+	}
+
+	scope, err := resolveScope(req.Scope, c.Scopes)
+	if err != nil {
+		return nil, err
+	}
+
+	rawCode, err := randomToken()
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	if err := s.codes.Save(ctx, &StoredCode{
+		TenantID:            req.TenantID,
+		CodeHash:            hashToken(rawCode),
+		ClientID:            c.ClientID,
+		RedirectURI:         req.RedirectURI,
+		SubjectID:           req.SubjectID,
+		SubjectUsername:     req.SubjectUsername,
+		Scope:               scope,
+		CodeChallenge:       req.CodeChallenge,
+		CodeChallengeMethod: req.CodeChallengeMethod,
+		Nonce:               req.Nonce,
+		ExpiresAt:           now.Add(s.codeTTL),
+	}); err != nil {
+		return nil, err
+	}
+
+	return &AuthorizeResult{Code: rawCode, State: req.State, RedirectURI: req.RedirectURI}, nil
+}
+
+// ExchangeCode runs the authorization_code grant: it consumes the code
+// (single-use), verifies the PKCE code_verifier, the redirect_uri / client
+// binding, and the client secret for confidential clients, then mints an
+// access token (sub = the human's directory-user id) and, when the granted
+// scope includes "openid", a signed OIDC id_token. Every binding failure
+// collapses to ErrInvalidGrant — the caller must not learn which.
+func (s *Service) ExchangeCode(ctx context.Context, req CodeExchangeRequest) (*TokenResponse, error) {
+	stored, err := s.codes.Consume(ctx, req.TenantID, hashToken(req.Code))
+	if err != nil {
+		return nil, ErrInvalidGrant
+	}
+	now := s.now()
+	if now.After(stored.ExpiresAt) {
+		return nil, ErrInvalidGrant
+	}
+	if stored.ClientID != req.ClientID || stored.RedirectURI != req.RedirectURI {
+		return nil, ErrInvalidGrant
+	}
+
+	c, err := s.clients.Lookup(ctx, req.TenantID, req.ClientID)
+	if err != nil {
+		return nil, ErrInvalidClient
+	}
+	// Confidential clients authenticate at the token endpoint; public
+	// clients rely on PKCE alone.
+	if c.Type == TypeConfidential {
+		if c.SecretHash == "" || !verifySecret(c.SecretHash, req.ClientSecret) {
+			return nil, ErrInvalidClient
+		}
+	}
+	if !verifyPKCE(stored.CodeChallenge, req.CodeVerifier) {
+		return nil, ErrInvalidGrant
+	}
+
+	access, err := s.mintAccessToken(now, stored.SubjectID.String(), c.ClientID, stored.Scope, stored.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	resp := &TokenResponse{
+		AccessToken: access,
+		TokenType:   "Bearer",
+		ExpiresIn:   int(s.ttl.Seconds()),
+		Scope:       stored.Scope,
+	}
+	if scopeContains(stored.Scope, scopeOpenID) {
+		idToken, err := s.mintIDToken(now, stored, c.ClientID)
+		if err != nil {
+			return nil, err
+		}
+		resp.IDToken = idToken
+	}
+	return resp, nil
+}
+
+// mintAccessToken issues a human-subject access token. Same claim shape as
+// the client_credentials token, but sub is the directory user, not the
+// client.
+func (s *Service) mintAccessToken(now time.Time, sub, clientID, scope string, tenantID uuid.UUID) (string, error) {
+	tok, err := jwt.NewBuilder().
+		Issuer(s.issuer).
+		Subject(sub).
+		Audience([]string{s.issuer}).
+		IssuedAt(now).
+		Expiration(now.Add(s.ttl)).
+		JwtID(uuid.NewString()).
+		Claim("scope", scope).
+		Claim("client_id", clientID).
+		Claim("tenant", tenantID.String()).
+		Build()
+	if err != nil {
+		return "", err
+	}
+	return s.signer.Sign(tok)
+}
+
+// mintIDToken issues the OIDC id_token. aud is the client; nonce is echoed
+// when the client sent one; auth_time approximates "now" (a finer auth_time
+// arrives with the session's authenticated-at timestamp in a later cut).
+func (s *Service) mintIDToken(now time.Time, stored *StoredCode, clientID string) (string, error) {
+	b := jwt.NewBuilder().
+		Issuer(s.issuer).
+		Subject(stored.SubjectID.String()).
+		Audience([]string{clientID}).
+		IssuedAt(now).
+		Expiration(now.Add(s.ttl)).
+		Claim("auth_time", now.Unix()).
+		Claim("preferred_username", stored.SubjectUsername)
+	if stored.Nonce != "" {
+		b = b.Claim("nonce", stored.Nonce)
+	}
+	tok, err := b.Build()
+	if err != nil {
+		return "", err
+	}
+	return s.signer.Sign(tok)
+}
+
+// redirectRegistered reports whether uri exactly matches one of the
+// client's registered redirect URIs. Exact string match only — no prefix,
+// no wildcard (OAuth 2.1 §1.5).
+func redirectRegistered(registered []string, uri string) bool {
+	if uri == "" {
+		return false
+	}
+	for _, r := range registered {
+		if r == uri {
+			return true
+		}
+	}
+	return false
+}
+
+// verifyPKCE checks that BASE64URL(SHA256(verifier)) equals the stored
+// challenge, constant-time.
+func verifyPKCE(challenge, verifier string) bool {
+	if challenge == "" || verifier == "" {
+		return false
+	}
+	sum := sha256.Sum256([]byte(verifier))
+	got := base64.RawURLEncoding.EncodeToString(sum[:])
+	return subtle.ConstantTimeCompare([]byte(got), []byte(challenge)) == 1
+}
+
+// randomToken returns a 32-byte URL-safe random string — the raw
+// authorization code.
+func randomToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// hashToken is the SHA-256 hex digest stored / looked up for a code.
+func hashToken(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+// scopeContains reports whether a space-delimited scope string contains
+// want.
+func scopeContains(scope, want string) bool {
+	for _, s := range strings.Fields(scope) {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}

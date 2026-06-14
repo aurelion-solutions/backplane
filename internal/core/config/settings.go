@@ -29,4 +29,7 @@ type Settings struct {
 	App        App
 	Cartridges Cartridges
 	LLM        LLM
+	OAuth      OAuth
+	MFA        MFA
+	Mail       Mail
 }

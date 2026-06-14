@@ -26,6 +26,12 @@ func (s *stubProvider) Policies(ref cartridges.Ref) (map[string]cartridges.Manif
 }
 func (s *stubProvider) Materialize(_ cartridges.Ref) (string, error) { return "", nil }
 func (s *stubProvider) Pipelines(_ cartridges.Ref) ([]string, error) { return nil, nil }
+func (s *stubProvider) Apps(_ cartridges.Ref) (map[string]cartridges.AppCartridge, error) {
+	return nil, nil
+}
+func (s *stubProvider) Config(_ cartridges.Ref) (cartridges.ConfigFragment, error) {
+	return cartridges.ConfigFragment{}, nil
+}
 
 type stubRepo struct {
 	rows map[uuid.UUID]*policies.Policy

@@ -33,6 +33,13 @@ func (s *stubProvider) Pipelines(ref cartridges.Ref) ([]string, error) {
 func (s *stubProvider) Apps(_ cartridges.Ref) (map[string]cartridges.AppCartridge, error) {
 	return nil, nil
 }
+func (s *stubProvider) Config(_ cartridges.Ref) (cartridges.ConfigFragment, error) {
+	return cartridges.ConfigFragment{}, nil
+}
+
+func (s *stubProvider) Clients(_ cartridges.Ref) (map[string]cartridges.ClientManifest, error) {
+	return map[string]cartridges.ClientManifest{}, nil
+}
 
 type stubRepo struct {
 	rows map[uuid.UUID]*pipelines.Pipeline

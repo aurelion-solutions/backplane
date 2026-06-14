@@ -25,6 +25,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -36,6 +38,7 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/core/descriptor"
 	"github.com/aurelion-solutions/backplane/internal/core/events"
 	"github.com/aurelion-solutions/backplane/internal/core/logger"
+	core_oauth_clients "github.com/aurelion-solutions/backplane/internal/core/oauth_clients"
 	"github.com/aurelion-solutions/backplane/internal/core/orchestrator"
 	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/actions/noop"
 	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/beat"
@@ -46,11 +49,15 @@ import (
 	core_policies "github.com/aurelion-solutions/backplane/internal/core/policies"
 	"github.com/aurelion-solutions/backplane/internal/core/postgres"
 	"github.com/aurelion-solutions/backplane/internal/core/rabbitmq"
+	"github.com/aurelion-solutions/backplane/internal/core/tunables"
 	"github.com/aurelion-solutions/backplane/internal/core/webserver"
 	"github.com/aurelion-solutions/backplane/internal/engines/access_generate"
 	access_generate_run "github.com/aurelion-solutions/backplane/internal/engines/access_generate/actions/run"
+	"github.com/aurelion-solutions/backplane/internal/engines/auth_session"
 	"github.com/aurelion-solutions/backplane/internal/engines/compliance_projection"
 	"github.com/aurelion-solutions/backplane/internal/engines/finding_explanation"
+	"github.com/aurelion-solutions/backplane/internal/engines/importer"
+	keycloak_provider "github.com/aurelion-solutions/backplane/internal/engines/importer/providers/keycloak"
 	"github.com/aurelion-solutions/backplane/internal/engines/inventory_discover"
 	"github.com/aurelion-solutions/backplane/internal/engines/inventory_import"
 	"github.com/aurelion-solutions/backplane/internal/engines/inventory_ingest"
@@ -68,6 +75,7 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/inventory/capability_mappings"
 	"github.com/aurelion-solutions/backplane/internal/inventory/consent"
 	"github.com/aurelion-solutions/backplane/internal/inventory/customers"
+	"github.com/aurelion-solutions/backplane/internal/inventory/directory_users"
 	"github.com/aurelion-solutions/backplane/internal/inventory/employee_provider_mappings"
 	"github.com/aurelion-solutions/backplane/internal/inventory/employee_records"
 	"github.com/aurelion-solutions/backplane/internal/inventory/employment_record_matches"
@@ -75,6 +83,7 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/inventory/evidence_chain"
 	"github.com/aurelion-solutions/backplane/internal/inventory/findings"
 	"github.com/aurelion-solutions/backplane/internal/inventory/initiatives"
+	"github.com/aurelion-solutions/backplane/internal/inventory/oauth_clients"
 	"github.com/aurelion-solutions/backplane/internal/inventory/org_units"
 	"github.com/aurelion-solutions/backplane/internal/inventory/persons"
 	inv_pipelines "github.com/aurelion-solutions/backplane/internal/inventory/pipelines"
@@ -83,7 +92,9 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/inventory/policy_evaluation_outcomes"
 	"github.com/aurelion-solutions/backplane/internal/inventory/principals"
 	"github.com/aurelion-solutions/backplane/internal/inventory/secrets"
+	"github.com/aurelion-solutions/backplane/internal/inventory/sessions"
 	"github.com/aurelion-solutions/backplane/internal/inventory/shared"
+	"github.com/aurelion-solutions/backplane/internal/inventory/sign_in_attempts"
 	"github.com/aurelion-solutions/backplane/internal/inventory/workload_lineage"
 	"github.com/aurelion-solutions/backplane/internal/inventory/workloads"
 	"github.com/aurelion-solutions/backplane/internal/platform/llm"
@@ -103,6 +114,11 @@ const (
 )
 
 var siemProviders = []string{"file", "stdout"}
+
+// authAdminTenant scopes the Glyph auth admin read surfaces until
+// per-tenant resolution lands (realm = tenant). Matches the seed tenant
+// of the directory_users / oauth_clients migrations.
+var authAdminTenant = uuid.MustParse("00000000-0000-0000-0000-000000000001")
 
 func main() {
 	printBanner()
@@ -592,8 +608,67 @@ func run(log *slog.Logger) error {
 		}
 	}()
 
+	// OAuth clients declared as config-as-code (IaC/CaC): a bundle's
+	// clients/*.yaml mirrored to the oauth_clients table so the auth_oauth
+	// engine can authenticate them, deactivated when they leave git.
+	oauthClientsSync := core_oauth_clients.New(core_oauth_clients.Deps{
+		Provider: cartridgesProvider,
+		Repo:     oauth_clients.NewRepository(),
+		DB:       db,
+		Secrets:  secretResolver{sm: sm},
+		Tenant:   authAdminTenant,
+		Log:      log.With(slog.String("component", "oauth-clients-sync")),
+	})
+	go func() {
+		if err := oauthClientsSync.RunSyncLoop(ctx, core_oauth_clients.DefaultSyncInterval); err != nil {
+			log.Error("oauth_clients sync loop terminated", slog.Any("err", err))
+		}
+	}()
+
+	// Tunable platform config (ADR-011): each engine registers its
+	// section schema, the service layers cartridge config.yaml fragments
+	// over code defaults, the refresh loop hot-reloads, and the surface
+	// is read-only with provenance.
+	tunablesRegistry := tunables.NewRegistry()
+	if err := auth_session.Register(tunablesRegistry); err != nil {
+		return fmt.Errorf("tunables: register session schema: %w", err)
+	}
+	tunablesSvc, err := tunables.NewService(tunablesRegistry, cartridgesProvider,
+		log.With(slog.String("component", "tunables")))
+	if err != nil {
+		return fmt.Errorf("tunables: build service: %w", err)
+	}
+	go func() {
+		if err := tunablesSvc.RunRefreshLoop(ctx, tunables.DefaultRefreshInterval); err != nil {
+			log.Error("tunables refresh loop terminated", slog.Any("err", err))
+		}
+	}()
+
 	apiV0 := e.Group("/api/v0")
 	cartridges.RegisterRoutes(apiV0, cartridgesProvider)
+	tunables.RegisterRoutes(apiV0, tunablesSvc)
+	// Glyph auth admin read surfaces (management plane). Secret-stripping
+	// views; scoped to the dev tenant until per-tenant resolution lands.
+	oauth_clients.RegisterRoutes(apiV0, db, oauth_clients.NewRepository(), authAdminTenant)
+	directory_users.RegisterRoutes(apiV0, db, directory_users.NewRepository(), authAdminTenant)
+	importer.RegisterRoutes(apiV0,
+		importer.NewService(
+			importDirectoryAdapter{db: db, repo: directory_users.NewRepository()},
+			cartridgeClientWriter{root: settings.Cartridges.Root},
+			secretWriter{sm: sm},
+		),
+		importer.NewRegistry(keycloak_provider.New()),
+		authAdminTenant)
+	sessions.RegisterRoutes(apiV0, db, sessions.NewRepository(), authAdminTenant, nil)
+	sign_in_attempts.RegisterRoutes(apiV0, db, sign_in_attempts.NewRepository(), authAdminTenant)
+	// Session revoke is a state mutation that emits an event, so it goes
+	// through the auth_session engine, not the inventory read routes.
+	authSessionSvc := auth_session.NewService(auth_session.Deps{
+		Store:  sessionStoreAdapter{db: db, repo: sessions.NewRepository()},
+		Sink:   eventsSink,
+		Config: func() auth_session.Config { return auth_session.Load(tunablesSvc) },
+	})
+	auth_session.RegisterAdminRoutes(apiV0, authSessionSvc, authAdminTenant)
 	descriptor.RegisterRoutes(apiV0, cartridgesProvider)
 	orchestrator.RegisterDefinitionRoutes(apiV0, catalog, actionReg)
 	orchestrator.RegisterRunRoutes(apiV0, db, orchSvc, catalog)
@@ -1106,3 +1181,144 @@ func (a personAPIAdapter) PrimaryEmploymentForPerson(ctx context.Context, person
 	}
 	return active[0].ID, true, nil
 }
+
+// sessionStoreAdapter bridges inventory/sessions to the
+// auth_session.SessionStore port for the admin revoke path. Mirrors the
+// pdp adapter; composition-root glue, so the small duplication is
+// intentional. A not-found lookup maps to (nil, nil).
+type sessionStoreAdapter struct {
+	db   *bun.DB
+	repo sessions.Repository
+}
+
+func toEngineSession(row *sessions.Session) *auth_session.Session {
+	return &auth_session.Session{
+		ID:         row.ID,
+		TenantID:   row.TenantID,
+		SubjectID:  row.SubjectID,
+		Username:   row.Username,
+		TokenHash:  row.TokenHash,
+		RememberMe: row.RememberMe,
+		CreatedAt:  row.CreatedAt,
+		LastSeenAt: row.LastSeenAt,
+		ExpiresAt:  row.ExpiresAt,
+		RevokedAt:  row.RevokedAt,
+	}
+}
+
+func (a sessionStoreAdapter) Create(ctx context.Context, s *auth_session.Session) error {
+	return a.repo.Create(ctx, a.db, &sessions.Session{
+		ID:         s.ID,
+		TenantID:   s.TenantID,
+		SubjectID:  s.SubjectID,
+		Username:   s.Username,
+		TokenHash:  s.TokenHash,
+		RememberMe: s.RememberMe,
+		CreatedAt:  s.CreatedAt,
+		LastSeenAt: s.LastSeenAt,
+		ExpiresAt:  s.ExpiresAt,
+		RevokedAt:  s.RevokedAt,
+	})
+}
+
+func (a sessionStoreAdapter) GetByTokenHash(ctx context.Context, tenantID uuid.UUID, tokenHash string) (*auth_session.Session, error) {
+	row, err := a.repo.GetByTokenHash(ctx, a.db, tenantID, tokenHash)
+	if err != nil {
+		if errors.Is(err, sessions.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return toEngineSession(row), nil
+}
+
+func (a sessionStoreAdapter) GetByID(ctx context.Context, tenantID, id uuid.UUID) (*auth_session.Session, error) {
+	row, err := a.repo.GetByID(ctx, a.db, tenantID, id)
+	if err != nil {
+		if errors.Is(err, sessions.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return toEngineSession(row), nil
+}
+
+func (a sessionStoreAdapter) Touch(ctx context.Context, id uuid.UUID, lastSeen time.Time) error {
+	return a.repo.Touch(ctx, a.db, id, lastSeen)
+}
+
+func (a sessionStoreAdapter) Revoke(ctx context.Context, id uuid.UUID, revokedAt time.Time) error {
+	return a.repo.Revoke(ctx, a.db, id, revokedAt)
+}
+
+func (a sessionStoreAdapter) ListActiveBySubject(ctx context.Context, tenantID, subjectID uuid.UUID, now time.Time) ([]*auth_session.Session, error) {
+	rows, err := a.repo.ListActiveBySubject(ctx, a.db, tenantID, subjectID, now)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*auth_session.Session, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toEngineSession(row))
+	}
+	return out, nil
+}
+
+// secretResolver bridges the secret manager to the oauth_clients sync's
+// SecretResolver port, so a confidential cartridge client's secret_ref
+// resolves to its plaintext secret without the core package importing
+// platform/secretmanagers.
+type secretResolver struct{ sm secretmanagers.Manager }
+
+func (r secretResolver) Resolve(ref string) (string, error) { return r.sm.Get(ref) }
+
+// importDirectoryAdapter bridges the importer engine's DirectorySink port to
+// inventory/directory_users — imported users land in Glyph's own directory.
+type importDirectoryAdapter struct {
+	db   *bun.DB
+	repo directory_users.Repository
+}
+
+func (a importDirectoryAdapter) Exists(ctx context.Context, tenantID uuid.UUID, username string) (bool, error) {
+	_, err := a.repo.GetByUsername(ctx, a.db, tenantID, username)
+	if err != nil {
+		if errors.Is(err, directory_users.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func (a importDirectoryAdapter) Create(ctx context.Context, u *importer.ImportedUser) error {
+	return a.repo.Create(ctx, a.db, &directory_users.DirectoryUser{
+		TenantID:     u.TenantID,
+		Username:     u.Username,
+		Email:        u.Email,
+		DisplayName:  u.DisplayName,
+		PasswordHash: u.PasswordHash, // migrated portable hash, or empty
+		Status:       u.Status,
+	})
+}
+
+// cartridgeClientWriter writes a generated client manifest into
+// <cartridges-root>/<bundle>/clients/<clientID>.yaml — config-as-code
+// scaffolding from an import. The operator reviews + commits the generated
+// files; the oauth_clients sync mirrors them to PG.
+type cartridgeClientWriter struct{ root string }
+
+var unsafeFileChars = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+
+func (w cartridgeClientWriter) WriteClient(bundle, clientID, yaml string) error {
+	dir := filepath.Join(w.root, unsafeFileChars.ReplaceAllString(bundle, "-"), "clients")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	name := unsafeFileChars.ReplaceAllString(clientID, "-") + ".yaml"
+	return os.WriteFile(filepath.Join(dir, name), []byte(yaml), 0o644)
+}
+
+// secretWriter stores a confidential client's secret in the secret manager
+// (never in git) for the importer engine.
+type secretWriter struct{ sm secretmanagers.Mutator }
+
+func (w secretWriter) PutSecret(ref, value string) error { return w.sm.Set(ref, value) }

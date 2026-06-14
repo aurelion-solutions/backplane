@@ -10,6 +10,7 @@ that has a contract (`interface.go`), a name → constructor registry
 | [`siem`](siem/) | Audit / business-event log sink — `Sink` (write) and `Reader` (read-back). File / MQ / Stdout / Multi wired; ELK / Loki / Splunk / Fluentd / QRadar / Seq / Rsyslog / Nagios / Zabbix are stubs. |
 | [`storage`](storage/) | Data-lake batch storage — `Storage` (write / read / delete / anti-join). File wired; S3 / Iceberg are stubs. |
 | [`llm`](llm/) | Streaming chat-completion provider — `Provider`. All backends (Anthropic / OpenAI / llama.cpp) are stubs today. |
+| [`mail`](mail/) | Transactional-email sender — `Sender`. File (dev outbox) and SMTP wired; Resend / Postmark / SES / SendGrid / Mailgun are stubs. |
 
 ## Layering rules
 

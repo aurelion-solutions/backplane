@@ -31,7 +31,7 @@ Process shutdown closes the pool via `db.Close()`.
 
 ## What this package does NOT do
 
-- Migrations. That's `cmd/migrate` plus `internal/migrations`.
+- Migrations. That's `cmd/migrate` plus `ops/db/migrations`.
 - Schema definitions. Those live in the inventory slice that owns
   the table.
 - Retry or reconnect logic. The pool handles transient errors;

@@ -1,7 +1,7 @@
 # migrate
 
 One-shot Bun migration runner. Applies the migration registry from
-`internal/migrations` against the Postgres pointed at by the
+`ops/db/migrations` against the Postgres pointed at by the
 configured secret manager.
 
 ## Commands
@@ -22,14 +22,14 @@ and only applies what is missing.
 - The only writer to schema. No backplane / worker / pdp process
   applies migrations on boot.
 - A no-arg shell entry. Migrations themselves live in
-  `internal/migrations` as `go` files that register against the
+  `ops/db/migrations` as `go` files that register against the
   Bun migration registry; this command just drives them.
 
 ## What this binary IS NOT
 
 - A long-running service. It runs one command and exits.
 - A schema generator. Migrations are hand-written `.go` files in
-  `internal/migrations`.
+  `ops/db/migrations`.
 - A data backfill tool. Use a dedicated action / script for that.
 
 ## Required env
