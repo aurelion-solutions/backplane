@@ -1,0 +1,18 @@
+name: check
+description: The checks of Done — formatting and go vet — on the checked-out commit; tests are run locally.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+    - shell: bash
+      run: |
+        unformatted=$(gofmt -s -l cmd internal ops)
+        if [ -n "$unformatted" ]; then
+          echo "Not gofmt -s formatted:"; echo "$unformatted"; exit 1
+        fi
+    - shell: bash
+      run: go vet ./...
+    # Tests are run locally before a push, as `make check`.
