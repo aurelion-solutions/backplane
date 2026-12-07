@@ -36,8 +36,8 @@ and only applies what is missing.
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `AURELION_SECRET_PROVIDER` | no | `file` | Secret backend selector. |
-| `AURELION_SECRETS_FILE` | no | `.secrets.json` | File-backend path. |
+| `AURELION_SECRET_PROVIDER` | yes | — | Secret backend selector. |
+| `AURELION_SECRETS_FILE` | for `file` | — | File-backend path. |
 
 The PG DSN is read from the secret manager, same as the other
 binaries — no separate flag, no separate env var.

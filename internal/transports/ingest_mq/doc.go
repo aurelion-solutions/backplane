@@ -6,7 +6,7 @@
 // inventory_ingest.
 //
 // Connectors publish raw records ONE PER MESSAGE into the
-// aurelion.ingest topic exchange. Routing key = dataset_type;
+// au.ingest topic exchange. Routing key = dataset_type;
 // headers carry source and correlation_id. The body is whatever the
 // connector wants the lake to store — at minimum it must contain
 // external_id.

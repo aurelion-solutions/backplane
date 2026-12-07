@@ -58,17 +58,7 @@ func run(log *slog.Logger) error {
 	cmd := os.Args[1]
 
 	_ = godotenv.Load()
-	providerName := envOr("AURELION_SECRET_PROVIDER", "file")
-	secretsFile := envOr("AURELION_SECRETS_FILE", ".secrets.json")
-
-	sf := secretmanagers.NewFactory()
-	secretmanagers.RegisterFile(sf, secretsFile)
-	secretmanagers.RegisterVault(sf)
-	secretmanagers.RegisterOpenBao(sf)
-	secretmanagers.RegisterAkeyless(sf)
-	secretmanagers.RegisterConjur(sf)
-
-	sm, err := sf.Get(providerName)
+	sm, err := secretmanagers.FromEnv()
 	if err != nil {
 		return err
 	}
@@ -136,11 +126,4 @@ func run(log *slog.Logger) error {
 	default:
 		return fmt.Errorf("unknown command %q (use init|up|down|status)", cmd)
 	}
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }

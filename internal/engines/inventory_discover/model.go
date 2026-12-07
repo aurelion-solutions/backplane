@@ -15,21 +15,22 @@ import (
 type RunStatus string
 
 const (
-	StatusDispatched RunStatus = "dispatched" // command published, not yet acked
-	StatusRunning    RunStatus = "running"    // connector confirmed and is streaming
-	StatusCompleted  RunStatus = "completed"  // connector signalled finished
-	StatusFailed     RunStatus = "failed"     // connector signalled an error
-	StatusTimedOut   RunStatus = "timed_out"  // sweeper marked it abandoned
+	StatusDispatched RunStatus = "dispatched" // task sent, not yet taken
+	StatusRunning    RunStatus = "running"    // the connector took the task
+	StatusCompleted  RunStatus = "completed"  // the task ended ok
+	StatusFailed     RunStatus = "failed"     // not sent, or the task did not end ok
+	StatusTimedOut   RunStatus = "timed_out"  // no word from the connector in time
 )
 
-// DiscoverRun is the audit row for one Fetch call. ReceivedCount and
-// WrittenCount are aggregated from inventory_ingest.batch_received
-// events that carry this run's correlation_id; they are eventually
-// consistent.
+// DiscoverRun is the audit row for one Fetch call: what is collected
+// from which application, and the connector its task went to — empty
+// until the task is out. ReceivedCount and WrittenCount are not filled:
+// the engine does not read the connector's report.
 type DiscoverRun struct {
 	bun.BaseModel `bun:"table:inventory_discover_runs,alias:dr"`
 
 	ID                  uuid.UUID  `bun:"id,pk,type:uuid"               json:"id"`
+	ApplicationID       uuid.UUID  `bun:"application_id,type:uuid"      json:"application_id"`
 	ConnectorInstanceID string     `bun:"connector_instance_id,notnull" json:"connector_instance_id"`
 	Operation           string     `bun:"operation,notnull"             json:"operation"`
 	DatasetType         string     `bun:"dataset_type,notnull"          json:"dataset_type"`

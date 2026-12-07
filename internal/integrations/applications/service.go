@@ -6,15 +6,27 @@ package applications
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aurelion-solutions/backplane/internal/core/correlation"
 	"github.com/aurelion-solutions/backplane/internal/core/events"
+	"github.com/aurelion-solutions/backplane/internal/platform/secretmanagers"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun/driver/pgdriver"
+)
+
+// Connector tags are a handful of short words, the same rule the
+// connector registry keeps for the tags it gives connectors.
+const (
+	maxTags      = 32
+	maxTagLength = 64
 )
 
 // EventSink mirrors core/events.Sink — kept locally so tests can
@@ -24,26 +36,94 @@ type EventSink interface {
 }
 
 // Service holds the Application use cases. Constructed once in the
-// composition root with a repository + event sink + clock.
+// composition root with a repository + event sink + secret manager +
+// clock.
 type Service struct {
-	repo   Repository
-	events EventSink
-	now    func() time.Time
+	repo    Repository
+	events  EventSink
+	secrets secretmanagers.FullManager
+	objects Objects
+	now     func() time.Time
 }
 
-// NewService wires the use case. now may be nil — the default is
-// time.Now (production clock). Tests inject a fake.
-func NewService(repo Repository, sink EventSink, now func() time.Time) *Service {
+// Objects says where an estate object a system is made of is reached:
+// its addresses, the likeliest first; ErrNoObject for none a system
+// can be made of.
+type Objects interface {
+	Addresses(ctx context.Context, id string) ([]string, error)
+}
+
+// ErrNoObject is an estate object no system can be made of: there is
+// none of that id, it is gone, or it is of a kind no system is.
+var ErrNoObject = errors.New("applications: no such object found")
+
+// WithObjects lets systems be made of estate objects found.
+func (s *Service) WithObjects(objects Objects) *Service {
+	s.objects = objects
+	return s
+}
+
+// LinkedObjects are the estate objects systems are made of.
+func (s *Service) LinkedObjects(ctx context.Context) (map[string]bool, error) {
+	apps, err := s.repo.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, a := range apps {
+		if a.ObjectID != nil {
+			out[*a.ObjectID] = true
+		}
+	}
+	return out, nil
+}
+
+// fromObject reads the object a system is made of and gives the config
+// its addresses as hosts, unless the config names some.
+func (s *Service) fromObject(ctx context.Context, id string, config map[string]any) error {
+	if s.objects == nil {
+		return fmt.Errorf("%w: no estate here to make a system of", ErrInvalid)
+	}
+	linked, err := s.LinkedObjects(ctx)
+	if err != nil {
+		return err
+	}
+	if linked[id] {
+		return ErrObjectLinked
+	}
+	addrs, err := s.objects.Addresses(ctx, id)
+	if errors.Is(err, ErrNoObject) {
+		return fmt.Errorf("%w: object_id names no object found: %s", ErrInvalid, id)
+	}
+	if err != nil {
+		return err
+	}
+	if _, named := config["hosts"]; !named && len(addrs) > 0 {
+		config["hosts"] = addrs
+	}
+	return nil
+}
+
+// NewService wires the use case. secrets keeps what applications are
+// reached with; now may be nil — the default is time.Now (production
+// clock). Tests inject a fake.
+func NewService(repo Repository, sink EventSink, secrets secretmanagers.FullManager, now func() time.Time) *Service {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Service{repo: repo, events: sink, now: now}
+	return &Service{repo: repo, events: sink, secrets: secrets, now: now}
 }
 
 // Create persists a fresh Application after validating the payload.
 // Translates the (code) unique violation into ErrCodeAlreadyExists.
+// Its secrets are kept first: an application is never kept as having
+// secrets that are not there.
 func (s *Service) Create(ctx context.Context, in CreatePayload) (*Application, error) {
 	if err := in.Validate(); err != nil {
+		return nil, err
+	}
+	tags, err := normalizeTags(in.RequiredConnectorTags)
+	if err != nil {
 		return nil, err
 	}
 	now := s.now()
@@ -52,7 +132,7 @@ func (s *Service) Create(ctx context.Context, in CreatePayload) (*Application, e
 		Name:                  strings.TrimSpace(in.Name),
 		Code:                  in.Code,
 		Config:                normalizeConfig(in.Config),
-		RequiredConnectorTags: normalizeTags(in.RequiredConnectorTags),
+		RequiredConnectorTags: tags,
 		IsActive:              true,
 		CreatedAt:             now,
 		UpdatedAt:             now,
@@ -60,7 +140,25 @@ func (s *Service) Create(ctx context.Context, in CreatePayload) (*Application, e
 	if in.IsActive != nil {
 		app.IsActive = *in.IsActive
 	}
+	if in.ObjectID != nil {
+		if err := s.fromObject(ctx, *in.ObjectID, app.Config); err != nil {
+			return nil, err
+		}
+		id := *in.ObjectID
+		app.ObjectID = &id
+	}
+	if len(in.Secrets) > 0 {
+		if err := s.keepSecrets(app.ID, in.Secrets); err != nil {
+			return nil, err
+		}
+		app.HasSecrets = true
+	}
 	if err := s.repo.Insert(ctx, app); err != nil {
+		if app.HasSecrets {
+			// Best effort: secrets of an application that was not kept
+			// name nothing, and the insert's error is the one to report.
+			_ = s.forgetSecrets(app.ID)
+		}
 		return nil, translateInsertError(err, app.Code)
 	}
 	return app, nil
@@ -96,10 +194,23 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, in PatchPayload) (*A
 		app.Config = normalizeConfig(in.Config)
 	}
 	if in.RequiredConnectorTags != nil {
-		app.RequiredConnectorTags = normalizeTags(in.RequiredConnectorTags)
+		if app.RequiredConnectorTags, err = normalizeTags(in.RequiredConnectorTags); err != nil {
+			return nil, err
+		}
 	}
 	if in.IsActive != nil {
 		app.IsActive = *in.IsActive
+	}
+	if in.Secrets != nil {
+		if len(in.Secrets) == 0 {
+			err = s.forgetSecrets(app.ID)
+		} else {
+			err = s.keepSecrets(app.ID, in.Secrets)
+		}
+		if err != nil {
+			return nil, err
+		}
+		app.HasSecrets = len(in.Secrets) > 0
 	}
 	app.UpdatedAt = s.now()
 	if err := s.repo.Update(ctx, app); err != nil {
@@ -145,12 +256,106 @@ func (s *Service) Decommission(ctx context.Context, id uuid.UUID) (*Application,
 	return app, nil
 }
 
-// Delete removes the Application or returns ErrNotFound.
+// Delete removes the Application and its secrets, or returns ErrNotFound.
 func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
-	if _, err := s.repo.GetByID(ctx, id); err != nil {
+	app, err := s.repo.GetByID(ctx, id)
+	if err != nil {
 		return err
 	}
-	return s.repo.Delete(ctx, id)
+	if err := s.repo.Delete(ctx, id); err != nil {
+		return err
+	}
+	if !app.HasSecrets {
+		return nil
+	}
+	return s.forgetSecrets(id)
+}
+
+// Open returns the application with that id or code and the whole
+// input of a task for it: its config with its secrets laid over it —
+// where both name a field, the secret one stands. Errors: ErrNotFound.
+func (s *Service) Open(ctx context.Context, ref string) (*Application, json.RawMessage, error) {
+	app, err := s.find(ctx, ref)
+	if err != nil {
+		return nil, nil, err
+	}
+	input := maps.Clone(normalizeConfig(app.Config))
+	if app.HasSecrets {
+		raw, err := s.secrets.Get(SecretKey(app.ID))
+		if err != nil {
+			return nil, nil, fmt.Errorf("applications: the secrets of %s: %w", app.Code, err)
+		}
+		var secrets map[string]any
+		if err := json.Unmarshal([]byte(raw), &secrets); err != nil {
+			return nil, nil, fmt.Errorf("applications: the secrets of %s are not a JSON object", app.Code)
+		}
+		maps.Copy(input, secrets)
+	}
+	whole, err := json.Marshal(input)
+	if err != nil {
+		return nil, nil, fmt.Errorf("applications: encode the input of %s: %w", app.Code, err)
+	}
+	return app, whole, nil
+}
+
+// Carrying returns the applications in service whose connector tags
+// include every one of tags, ordered by name. With no tags it returns
+// none.
+func (s *Service) Carrying(ctx context.Context, tags []string) ([]*Application, error) {
+	out := []*Application{}
+	if len(tags) == 0 {
+		return out, nil
+	}
+	all, err := s.repo.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, app := range all {
+		if !app.IsActive {
+			continue
+		}
+		carries := true
+		for _, tag := range tags {
+			carries = carries && slices.Contains(app.RequiredConnectorTags, tag)
+		}
+		if carries {
+			out = append(out, app)
+		}
+	}
+	return out, nil
+}
+
+// find returns the application by its id or, failing that, its code.
+func (s *Service) find(ctx context.Context, ref string) (*Application, error) {
+	ref = strings.TrimSpace(ref)
+	if id, err := uuid.Parse(ref); err == nil {
+		return s.repo.GetByID(ctx, id)
+	}
+	return s.repo.GetByCode(ctx, ref)
+}
+
+func (s *Service) keepSecrets(id uuid.UUID, secrets map[string]any) error {
+	if s.secrets == nil {
+		return errors.New("applications: no secret manager to keep secrets in")
+	}
+	raw, err := json.Marshal(secrets)
+	if err != nil {
+		return fmt.Errorf("%w: secrets must be JSON", ErrInvalid)
+	}
+	if err := s.secrets.Set(SecretKey(id), string(raw)); err != nil {
+		return fmt.Errorf("applications: keep the secrets of %s: %w", id, err)
+	}
+	return nil
+}
+
+func (s *Service) forgetSecrets(id uuid.UUID) error {
+	if s.secrets == nil {
+		return nil
+	}
+	if err := s.secrets.Delete(SecretKey(id)); err != nil && !errors.Is(err, secretmanagers.ErrNotFound) {
+		return fmt.Errorf("applications: forget the secrets of %s: %w", id, err)
+	}
+	return nil
 }
 
 // translateInsertError maps a pgdriver unique-violation on
@@ -165,6 +370,9 @@ func translateInsertError(err error, code string) error {
 		if pgErr.Field('C') == "23505" && strings.Contains(pgErr.Field('M'), "uq_applications_code") {
 			return fmt.Errorf("%w: %s", ErrCodeAlreadyExists, code)
 		}
+		if pgErr.Field('C') == "23505" && strings.Contains(pgErr.Field('M'), "uq_applications_object_id") {
+			return ErrObjectLinked
+		}
 	}
 	return err
 }
@@ -176,9 +384,23 @@ func normalizeConfig(in map[string]any) map[string]any {
 	return in
 }
 
-func normalizeTags(in []string) []string {
-	if in == nil {
-		return []string{}
+// normalizeTags trims the tags, drops the empty and the repeated ones
+// and keeps the rest in the order given. Errors: ErrInvalid for more
+// than 32 tags or one longer than 64 characters.
+func normalizeTags(in []string) ([]string, error) {
+	out := make([]string, 0, len(in))
+	for _, tag := range in {
+		tag = strings.TrimSpace(tag)
+		if tag == "" || slices.Contains(out, tag) {
+			continue
+		}
+		if utf8.RuneCountInString(tag) > maxTagLength {
+			return nil, fmt.Errorf("%w: a connector tag is at most %d characters", ErrInvalid, maxTagLength)
+		}
+		out = append(out, tag)
 	}
-	return in
+	if len(out) > maxTags {
+		return nil, fmt.Errorf("%w: at most %d connector tags", ErrInvalid, maxTags)
+	}
+	return out, nil
 }

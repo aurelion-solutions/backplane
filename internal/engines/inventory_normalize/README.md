@@ -8,7 +8,7 @@ already executes pipeline steps from its action registry by
 ## Lifecycle
 
 ```
-inventory.ingest.batch_received (event on aurelion.events)
+inventory.ingest.batch_received (event on au.events)
         │
         ▼
 matcher (external component in backplane's composition root)

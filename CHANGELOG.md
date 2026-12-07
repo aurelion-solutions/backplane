@@ -7,6 +7,109 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `Dockerfile`: one image with every program of `cmd/`; the container's command picks the program (`/app/backplane` by default). Built with cgo for DuckDB, on `distroless/cc-debian13`.
+- `POST /api/v0/connector-tasks/install`: installs the agent on an application's machine — registers it anew as `agent.<code>` and sends the application's connector an `install` task with the registration and every agent package kept. `409` when no agent package is kept.
+- Connector packages say the machine they are for: `format`, `arch` and `version`, read from the file's name (`packages.Describe`).
+- A sweep's report lands in the estate: each device found is a `netdevice` known by the id it answered with (`snmpv3:<engine id>`), with the addresses it answered on.
+- A network device a collect brings for the first time absorbs the device the same connector's sweep found at one of its addresses: the found id becomes its alias, its sightings and given site pass over, and the found one is gone. A later sweep finding it again lands on the walked device.
+- `GET /api/v0/estate/discovered`: the VMs, hosts and network devices found that no application is made of, with the addresses each answers at.
+- An application can be made of an estate object: `object_id` on `POST /api/v0/applications` links it, and the object's addresses become `config.hosts` unless the config names them. One application an object (`409`); an object not found is refused (`400`). Migration `20261207180000_application_object` adds `applications.object_id`.
+#### A system's connection block, as its connector describes it
+
+- Connector heartbeats carry `target`: each field a system the connector is
+  sent to holds — `name`, `type` (`string`, `integer`, `boolean`, `list`),
+  `secret`, `required`. Kept on the connector instance (`target` column,
+  migration `20261207150000_connector_target`) and served in its JSON. A
+  heartbeat with a malformed `target` is refused.
+- `GET/PUT /api/v0/applications/{id}/target`: the connection block of a
+  system, described by the connector its tags choose. Open fields go to
+  `config`, secret ones to the secret manager; a secret left out is kept,
+  `null` clears it. Unknown fields, wrong types and missing required fields
+  are `400`; no connector heard from, or connectors of different kinds, `409`.
+
+#### The estate — what connectors found, as objects and relations
+
+- `internal/inventory/estate/` — the objects of the infrastructure (hosts, VMs, machines, containers, components, the groups they are filed under and the networks they are on) and the relations between them, landed from connectors' `collect` reports. An object two connectors report is one object; a machine cloned with another's machine-id is a machine of its own; a relation to an object no report has brought yet waits for it; a complete report forgets what its source no longer carries, and an object no source sees any more is marked `gone`. A machine's packages are kept apart from its attributes.
+- A site is given to the lowest thing seen of a column and everything standing on it is there too: `PUT /api/v0/estate/sites`, `POST /api/v0/estate/sites/rename`.
+- `GET /api/v0/estate/changes?since=<seconds>&limit=` / `?after=<next>` — the estate as a feed for a program that keeps a copy: each object once, as it is now, in the order it last changed.
+- The feed tells, with each object, who gave it its site (`given`), when each source saw it (`seen_by`) and who brought each relation (`source`).
+- `GET /api/v0/estate/sightings?since=<seconds>&limit=` / `?after=<next>` — who still sees what and when each last brought it: a scan that finds an object as it was changes nothing in the feed, and is told here.
+- `GET /api/v0/estate/landings?task=<id>` — what became of a task's reports: how many objects and relations they carried, how many relations wait, the objects new to the estate, those that stand otherwise, those no longer carried, or why the reports could not be read.
+- Pipeline action `inventory_normalize.estate` and the pipeline `inventory.normalize.estate` in the `popular` cartridge: every 30 seconds it reads the connector tasks that ended since the reading before and lands each collect once.
+- Migration `20261206190000_estate`: tables `estate_objects`, `estate_relations`, `estate_aliases`, `estate_presence`, `estate_packages`, `estate_waiting`, `estate_landed`, `estate_reading`.
+
+#### Agents' files messages — signed, with no task asking for them
+
+- `internal/integrations/connectors/files/` — an agent's `files` message, published to `au.ingest` under the routing key `connector_files`, is taken only when signed with the key its sender is registered with; its age is not checked. It lands in the lake whole and is then kept in `connector_files`, one row a message, the body untouched. `GET /api/v0/connector-files?after=<seq>&limit=` lists what was kept after a message, oldest first — for a program that remembers where it stopped.
+- `ingest_mq`: `Config.Signed` names the dataset types that travel signed, each with the `Opener` that checks its messages. For such a type the `source` header is not believed and an unsigned record is dropped.
+- Pipeline action `connectors.keep_files` and the pipeline of that name in the `popular` cartridge: on `inventory.ingest.batch_received` for `connector_files` it reads the batch from the lake, checks every message again and keeps the new ones. Idempotent.
+- `wire.TypeFiles`.
+- Migration `20261206180000_connector_files`: table `connector_files`.
+
+#### Connector tasks for readers that keep their place
+
+- A task remembers what it was sent for: `target_name` on `POST /api/v0/connector-tasks` and in every task answer — for a task sent for an application, the application's code. The name is kept with the task and is not sent to the connector. `?target_name=` lists the tasks of one.
+- `GET /api/v0/connector-tasks?ended_since=<RFC 3339 time>` lists the tasks that ended at that moment or later, in the order they ended — for a program that reads the answers as they come and remembers where it stopped. A time that does not parse is `400`.
+- Migration `20261206170000_connector_task_target`: column `connector_tasks.target_name`, index on `(finished_at, id)`.
+
+#### Signed connector protocol — envelope, registration string, sealed targets
+
+- `internal/integrations/connectors/wire/` — the signed connector protocol, version 2, on the backplane's side: `Sign` / `Read` for the envelope every message travels in (Ed25519 over RFC 8785 canonical JSON; another version, a wrong sender or receiver, a time more than five minutes off, or a bad signature is `ErrUntrusted`), `NewRegistration` / `ParseRegistration` for the string an admin hands to a connector (`au_v1:<name>:<secret>:<key>`; the backplane keeps only the public keys derived from the secret), and `SealTarget`, which seals a task's address and credentials for the one connector they go to. Pure package: no broker, no database. Checked against the vectors the Atlas connectors are checked against, so a connector built for that protocol reads a task this package signs. The registry and the task transport use it (below).
+- `POST /api/v0/connector-instances` registers a connector by name and answers its registration string, once; `DELETE /api/v0/connector-instances/:instance_id` removes a registration. `GET` answers gain `kind`, `software` and `operations`.
+- `internal/integrations/connectors/tasks/` — the backplane sends signed tasks to connectors and keeps what they answer. `POST /api/v0/connector-tasks` signs a task, seals its input for the one connector and puts it on that connector's queue (declared by the backplane too, so a task sent before the connector's first start waits for it); it answers `202` with the task. A new consumer reads the results exchange: "taken" stamps which instance has the task, and every result is stored as it came in `connector_task_results` — one row per result message, `report` untouched. `GET /api/v0/connector-tasks` and `GET /api/v0/connector-tasks/:task_id` read tasks and their results. An answer is acted on only when it is signed with the registered key of the connector the task was sent to; its age is not checked, so results that waited while the backplane was down are still stored. The first ending of a task stands: what a second run of a redelivered task answers is stored and does not change the task. A task's input is not stored.
+- `wire`: bodies of `task`, `taken` and `result` messages, the result statuses, and `ReadLate` — `Read` without the clock check.
+- Settings `connector_tasks_exchange` (default `au.connectors.tasks`, direct), `connector_results_exchange` (default `au.connectors.results`, topic) and `connector_results_queue` (default `au.connectors.backplane.results`).
+- Migration `20261206130000_connector_tasks`: tables `connector_tasks` and `connector_task_results`.
+- Settings section `connectors` with `signing_key_b64`, the 32-byte seed of the backplane's Ed25519 signing key. Without it the key is ephemeral and registration strings do not survive a restart.
+- New dependency: `github.com/gowebpki/jcs` (RFC 8785 canonicalisation).
+
+#### Connector packages — the files connectors ask for
+
+- `internal/integrations/connectors/packages/` — the backplane keeps the files connectors install on the machines they reach (an agent's installers, a scanner) and hands one to the connector that asks. `POST /api/v0/connector-packages` takes a multipart upload (part `file`, at most 64 MiB) and keeps it under the SHA-256 of its content; `GET /api/v0/connector-packages` lists what is kept, without content; `DELETE /api/v0/connector-packages/:sha256` removes one. A connector's signed `fetch`, read off the results exchange, is answered with the content in signed `package` parts of one mebibyte, sent to the instance that asked; a package that is not kept is answered with one message of no parts. A fetch is answered only when signed with the registered key of the connector it is from and sent within five minutes.
+- `wire`: bodies of `fetch` and `package` messages, and `TypeOf`.
+- Setting `connector_packages_exchange` (default `au.connectors.packages`, direct).
+- Migration `20261206140000_connector_packages`: table `connector_packages`.
+
+#### Connectors that run on every machine
+
+- A connector may say in its heartbeat that every running instance of it takes each task and answers for itself (`everyInstance`), and which instance sent the heartbeat (`instance`) — an agent on every node of a cluster, each seeing its own node. The registry remembers the instances seen within the last two minutes (`connector_seen_instances`); `GET /api/v0/connector-instances` answers gain `every_instance`.
+- A task for such a connector is published without declaring a shared queue — each instance keeps its own — and waits for every instance alive when it was sent. Each instance's run is kept in `connector_task_runs` and listed as `runs` by `GET /api/v0/connector-tasks/:task_id`; task answers gain `every_instance`, results gain `instance`. The task ends `ok` when every run is ok, and with the new status `incomplete` — naming who did not answer and who did not end ok — when an instance had not taken it by `expires_at` or did not end ok. A task left half-answered is ended when it is next read.
+- `wire`: `Heartbeat.Instance`, `Heartbeat.EveryInstance`, `Result.Instance`.
+- Migration `20261206150000_connector_every_instance`: tables `connector_seen_instances` and `connector_task_runs`; columns `connector_instances.every_instance`, `connector_tasks.every_instance`, `connector_task_results.instance`.
+
+#### Applications are what connectors are sent to, and walks on a schedule
+
+- A task goes where tags say: `POST /api/v0/connector-tasks` takes `application` (an id or a code) or `tags` in place of `connector`. It goes to the first connector, by name, that carries every tag, announces the operation and is online (`connectors.Choose`); when none fits, `409` says why — no tags, nobody carries them, nobody that does announces the operation, or those are silent. A task for an application carries the application's whole input — its `config` with its secrets laid over it — and its code as `target_name`; fields given in `target` only add to it, so a caller cannot send the application's credentials elsewhere. An application out of service is sent nothing. A connector named by name — an agent — is reached as before.
+- An application keeps the secret half of what a connector is sent: `secrets` on `POST /api/v0/applications` and `PATCH /api/v0/applications/:id`, kept by the secret manager under `applications/<id>` and never answered back; `has_secrets` says there are some; `{}` forgets them, and so does deleting the application.
+- Pipeline action `connectors.send` (`internal/integrations/connectors/actions/send/`): one task for each application named, or for every application in service carrying all the tags named, under the pipeline run's id as the correlation id. With a `schedule` trigger it is a walk that comes round by itself. Registered in `cmd/backplane` and `cmd/worker`; the worker now declares the connector tasks exchange and signs tasks with `connectors.signing_key_b64`.
+- `wire.CenterKey` — the backplane's signing key from the base64 of its seed.
+- Migration `20261207100000_applications_for_connectors`: columns `applications.has_secrets` and `inventory_discover_runs.application_id`.
+
+### Changed
+
+- **Breaking — no default secret store.** Every binary refuses to start without `AURELION_SECRET_PROVIDER`, and the `file` provider without `AURELION_SECRETS_FILE`; nothing falls back to `file` and `.secrets.json`. The binaries open the store through `secretmanagers.FromEnv`.
+- `cmd/ingester`: a consumer error that arrives while draining is returned, not dropped.
+- **Breaking — a connector's tags are the admin's.** They say what the connector may be sent, so they are given with its registration (`tags` on `POST /api/v0/connector-instances`; registering again without them keeps them) and changed with `PATCH /api/v0/connector-instances/:instance_id` `{"tags": [...]}`, which keeps the registration. The tags a heartbeat carries are not read. Tags are trimmed and kept once, at most 32 of 64 characters each.
+- **Breaking — an application without `required_connector_tags` matches no connector.** `GET /api/v0/applications/:id/matching-connector-instances` answers `[]` for it, and none of its tasks is sent. `required_connector_tags` are trimmed and kept once. An invalid application is `400`, a failure to keep it `500`.
+- **Breaking — a discover run names an application.** `POST /api/v0/discover/runs` takes `application_id` in place of `connector_instance_id`; the run's task goes to the connector the application's tags choose, with the application's input, and `connector_instance_id` records that connector. Runs and their events carry `application_id`.
+- **Breaking — connectors no longer register themselves.** `internal/integrations/connectors` acts only on a heartbeat that comes from a name a person registered, is signed with the key derived from that registration, and announces exactly the registered keys; anything else is logged and dropped. Registering a name again cuts the old registration off. A silent connector stays registered and merely goes offline: rows are no longer deleted after 24 hours.
+- **Breaking — heartbeat topology.** Settings `connector_registration_exchange` / `connector_registration_queue` are now `connector_heartbeats_exchange` (default `au.connectors.heartbeats`, routing key = the connector's name) and `connector_heartbeats_queue` (default `au.connectors.backplane.heartbeats`).
+- **Breaking — the backplane's connector queues are its own.** The default of `connector_heartbeats_queue` is `au.connectors.backplane.heartbeats`. The `au.connectors.dashboard.*` names are the ones the Atlas dashboard reads on the same broker; sharing a queue gave each of the two only part of the messages.
+- `inventory_discover` sends its "go discover" command as a signed task, in the run's story (`correlation_id`); `dataset_type` travels in the task's input.
+- `connectors/tasks`: `bun.List` in place of the deprecated `bun.In`.
+- **Breaking — a discover run ends by its task's result.** `inventory_discover` no longer listens for `connector.discover.started|completed|failed` events (queue `aurelion.discover.connector_events`): `taken` makes the run `running`, a result `ok` — `completed`, any other result — `failed` with the connector's status and message. A run that has ended is not rewritten and its event is not emitted twice. The run no longer expects records on `au.ingest`; the connector's raw report stays with the task.
+- `inventory_discover` times out silent runs: a sweep every minute marks `timed_out` a run not taken within 6 minutes of its start and a taken run not answered within an hour, and emits `inventory.discover.run_timed_out`. An answer that arrives later still moves the run to what it says.
+- `connectors/tasks`: `Service.Watch` names a watcher told of every answered task; a watcher's error sends the answer back to the queue.
+- `last_seen_at` of a connector instance is `null` until its first accepted heartbeat.
+- Migration `20261206120000_connector_registration`: adds `signing_key`, `sealing_key`, `kind`, `software`, `operations` to `connector_instances`, makes `last_seen_at` nullable, and **deletes the existing rows** — they registered themselves without keys.
+
+### Removed
+
+- **Breaking — the unsigned command transport.** `connectors.RPCClient`, `InvokeRequest` / `InvokeResult`, `ErrRPCStatus`, `LakeReader`, the generic `core/rabbitmq.RPCClient`, and the settings `connector_commands_exchange` / `connector_responses_exchange`. Nothing in the backplane called it; a connector is reached through `connectors/tasks`.
+- The unsigned `connector.registered` / `connector.heartbeat` messages, `RegistrationMessage`, `Service.RegisterFromMessage`, `Service.CleanupStale` and `RunRegistrationConsumer`. Connectors built from `aurelion-connector-templates` no longer come online until they speak the signed protocol.
+
 ## [0.9.0] — 2026-06-12
 
 ### Added

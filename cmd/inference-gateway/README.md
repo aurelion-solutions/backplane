@@ -98,8 +98,8 @@ factory → serve. It needs no Postgres, RabbitMQ, or cartridges.
 | Env | Default | Purpose |
 |---|---|---|
 | `AURELION_INFERENCE_GATEWAY_HTTP_ADDR` | `:8090` | HTTP bind address. |
-| `AURELION_SECRET_PROVIDER` | `file` | Secret backend. |
-| `AURELION_SECRETS_FILE` | `.secrets.json` | Secrets path (file provider). |
+| `AURELION_SECRET_PROVIDER` | none, required | Secret backend. |
+| `AURELION_SECRETS_FILE` | none, required for `file` | Secrets path (file provider). |
 
 Backend selection (active provider, per-protocol endpoints, keys) lives
 in the `llm` config section — see `internal/platform/llm/README.md`.

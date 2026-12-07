@@ -37,7 +37,7 @@ state.
 ## Routing
 
 The `event_type` is used as the AMQP routing key on the
-`aurelion.events` topic exchange. Producers do not declare
+`au.events` topic exchange. Producers do not declare
 exchanges; that is done once at boot by `core/rabbitmq` from
 config.
 

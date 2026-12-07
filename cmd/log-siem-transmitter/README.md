@@ -6,8 +6,8 @@ This is the **production** delivery path for log events.
 ## What it does
 
 1. Connects to RabbitMQ.
-2. Declares a durable queue `aurelion.logs.siem` bound to the
-   `aurelion.logs` topic exchange with binding key `#` (catch-all).
+2. Declares a durable queue `au.logs.siem` bound to the
+   `au.logs` topic exchange with binding key `#` (catch-all).
 3. Builds a `siem.Factory` with all known providers (file, mq, elk,
    loki, splunk, qradar, fluentd, zabbix, nagios, rsyslog, seq) and
    picks one by the `siemProvider` constant (default `file`).
@@ -25,8 +25,8 @@ This is the **production** delivery path for log events.
 
 ## Why a separate binary
 
-Fan-out: backplane publishes once to the `aurelion.logs` exchange;
-both `aurelion.logs.siem` and `aurelion.logs.buffer` queues each
+Fan-out: backplane publishes once to the `au.logs` exchange;
+both `au.logs.siem` and `au.logs.buffer` queues each
 receive a copy. SIEM delivery and dev tooling fail and scale
 independently.
 

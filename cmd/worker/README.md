@@ -18,7 +18,7 @@ back through `orchestrator.Service`.
   delivery is enforced by `SKIP LOCKED` plus the status-guarded
   UPDATE inside `Service.ClaimPendingRun`.
 - A producer of domain envelopes. The runner threads an
-  `events.Sink` (`aurelion.events` exchange) into every
+  `events.Sink` (`au.events` exchange) into every
   `ActionContext`. Handlers that emit envelopes — engine actions and
   `noop.emit` — publish through it.
 
@@ -44,8 +44,8 @@ next schedule firing.
 |---|---|---|---|
 | `AURELION_WORKER_SLOTS` | no | `4` | Executor slots per process. Bump on big boxes; cap by PG pool size. |
 | `AURELION_WORKER_TAGS` | no | empty | Comma-separated tag list. Steps with a `worker_tag` requirement only claim against a worker carrying that tag. Empty means "every untagged step". |
-| `AURELION_SECRET_PROVIDER` | no | `file` | Secret backend selector. |
-| `AURELION_SECRETS_FILE` | no | `.secrets.json` | File-backend path. |
+| `AURELION_SECRET_PROVIDER` | yes | — | Secret backend selector. |
+| `AURELION_SECRETS_FILE` | for `file` | — | File-backend path. |
 
 PG DSN, MQ URL, cartridge root come from the secret manager.
 

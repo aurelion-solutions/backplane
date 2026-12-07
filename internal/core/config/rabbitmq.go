@@ -12,34 +12,42 @@ import (
 )
 
 // RabbitMQ holds AMQP connection parameters and exchange names.
+//
+// The connector queues are the backplane's own. Anything else that
+// reads the same exchanges on the same broker needs queues of its own:
+// two readers of one queue each get only part of the messages.
 type RabbitMQ struct {
-	Host                          string `json:"host"`
-	Port                          int    `json:"port"`
-	Username                      string `json:"username"`
-	Password                      string `json:"password"`
-	EventsExchange                string `json:"events_exchange"`
-	LogsExchange                  string `json:"logs_exchange"`
-	ConnectorCommandsExchange     string `json:"connector_commands_exchange"`
-	ConnectorResponsesExchange    string `json:"connector_responses_exchange"`
-	ConnectorRegistrationExchange string `json:"connector_registration_exchange"`
-	ConnectorRegistrationQueue    string `json:"connector_registration_queue"`
-	MatcherQueue                  string `json:"matcher_queue"`
+	Host                        string `json:"host"`
+	Port                        int    `json:"port"`
+	Username                    string `json:"username"`
+	Password                    string `json:"password"`
+	EventsExchange              string `json:"events_exchange"`
+	LogsExchange                string `json:"logs_exchange"`
+	ConnectorTasksExchange      string `json:"connector_tasks_exchange"`
+	ConnectorResultsExchange    string `json:"connector_results_exchange"`
+	ConnectorResultsQueue       string `json:"connector_results_queue"`
+	ConnectorHeartbeatsExchange string `json:"connector_heartbeats_exchange"`
+	ConnectorHeartbeatsQueue    string `json:"connector_heartbeats_queue"`
+	ConnectorPackagesExchange   string `json:"connector_packages_exchange"`
+	MatcherQueue                string `json:"matcher_queue"`
 }
 
 // DefaultRabbitMQ returns local-dev defaults aligned with kernel.
 func DefaultRabbitMQ() RabbitMQ {
 	return RabbitMQ{
-		Host:                          "localhost",
-		Port:                          5672,
-		Username:                      "guest",
-		Password:                      "guest",
-		EventsExchange:                "aurelion.events",
-		LogsExchange:                  "aurelion.logs",
-		ConnectorCommandsExchange:     "aurelion.connectors.commands",
-		ConnectorResponsesExchange:    "aurelion.connectors.responses",
-		ConnectorRegistrationExchange: "aurelion.connectors.registry",
-		ConnectorRegistrationQueue:    "aurelion.connectors.registration",
-		MatcherQueue:                  "aurelion.orchestrator.matcher",
+		Host:                        "localhost",
+		Port:                        5672,
+		Username:                    "guest",
+		Password:                    "guest",
+		EventsExchange:              "au.events",
+		LogsExchange:                "au.logs",
+		ConnectorTasksExchange:      "au.connectors.tasks",
+		ConnectorResultsExchange:    "au.connectors.results",
+		ConnectorResultsQueue:       "au.connectors.backplane.results",
+		ConnectorHeartbeatsExchange: "au.connectors.heartbeats",
+		ConnectorHeartbeatsQueue:    "au.connectors.backplane.heartbeats",
+		ConnectorPackagesExchange:   "au.connectors.packages",
+		MatcherQueue:                "au.orchestrator.matcher",
 	}
 }
 

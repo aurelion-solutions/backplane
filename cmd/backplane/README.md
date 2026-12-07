@@ -50,8 +50,8 @@ envvars
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `AURELION_SECRET_PROVIDER` | no | `file` | secret backend selector |
-| `AURELION_SECRETS_FILE` | no | `.secrets.json` | file-backend path |
+| `AURELION_SECRET_PROVIDER` | yes | — | secret backend selector |
+| `AURELION_SECRETS_FILE` | for `file` | — | file-backend path |
 
 Everything else (DSN, MQ URL, HTTP bind, cartridge root, …) comes
 out of the configured secret manager — see `core/config`.

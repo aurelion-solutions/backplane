@@ -40,12 +40,20 @@ import (
 	normalize_access_grant "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/access_grant_record"
 	normalize_account "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/account"
 	normalize_employee "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/employee"
+	normalize_estate "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/estate"
 	normalize_orgunit "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/orgunit"
 	"github.com/aurelion-solutions/backplane/internal/engines/policy_assessment"
 	"github.com/aurelion-solutions/backplane/internal/engines/policy_assessment/actions/assess"
 	cedarmech "github.com/aurelion-solutions/backplane/internal/engines/policy_assessment/mechanisms/cedar"
 	opamech "github.com/aurelion-solutions/backplane/internal/engines/policy_assessment/mechanisms/opa"
 	sodmech "github.com/aurelion-solutions/backplane/internal/engines/policy_assessment/mechanisms/sod"
+	"github.com/aurelion-solutions/backplane/internal/integrations/applications"
+	"github.com/aurelion-solutions/backplane/internal/integrations/connectors"
+	connector_keepfiles "github.com/aurelion-solutions/backplane/internal/integrations/connectors/actions/keepfiles"
+	connector_send "github.com/aurelion-solutions/backplane/internal/integrations/connectors/actions/send"
+	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/files"
+	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/tasks"
+	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/wire"
 	"github.com/aurelion-solutions/backplane/internal/inventory/accounts"
 	"github.com/aurelion-solutions/backplane/internal/inventory/capability_grants"
 	"github.com/aurelion-solutions/backplane/internal/inventory/capability_mappings"
@@ -53,6 +61,7 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/inventory/employee_provider_mappings"
 	"github.com/aurelion-solutions/backplane/internal/inventory/employment_record_matches"
 	"github.com/aurelion-solutions/backplane/internal/inventory/employments"
+	"github.com/aurelion-solutions/backplane/internal/inventory/estate"
 	"github.com/aurelion-solutions/backplane/internal/inventory/evidence_chain"
 	"github.com/aurelion-solutions/backplane/internal/inventory/findings"
 	"github.com/aurelion-solutions/backplane/internal/inventory/org_units"
@@ -98,17 +107,7 @@ func printBanner() {
 func run(log *slog.Logger) error {
 	_ = godotenv.Load()
 
-	providerName := envOr("AURELION_SECRET_PROVIDER", "file")
-	secretsFile := envOr("AURELION_SECRETS_FILE", ".secrets.json")
-
-	sf := secretmanagers.NewFactory()
-	secretmanagers.RegisterFile(sf, secretsFile)
-	secretmanagers.RegisterVault(sf)
-	secretmanagers.RegisterOpenBao(sf)
-	secretmanagers.RegisterAkeyless(sf)
-	secretmanagers.RegisterConjur(sf)
-
-	sm, err := sf.Get(providerName)
+	sm, err := secretmanagers.FromEnv()
 	if err != nil {
 		return err
 	}
@@ -132,6 +131,7 @@ func run(log *slog.Logger) error {
 		Exchanges: []rabbitmq.Exchange{
 			{Name: settings.RabbitMQ.LogsExchange, Type: rabbitmq.Topic},
 			{Name: settings.RabbitMQ.EventsExchange, Type: rabbitmq.Topic},
+			{Name: settings.RabbitMQ.ConnectorTasksExchange, Type: rabbitmq.Direct},
 		},
 	})
 	if err != nil {
@@ -253,6 +253,55 @@ func run(log *slog.Logger) error {
 		Dispatcher:   policyDispatcher,
 	})
 
+	// connectors.send — a walk on a schedule: a task for each application
+	// named, to the connector its tags choose. Tasks are signed with the
+	// backplane's key, so a worker without the key in its settings sends
+	// none.
+	connRepo := connectors.NewBunRepository(db)
+	appsSvc := applications.NewService(applications.NewBunRepository(db), nil, sm, nil)
+	sendDeps := connector_send.Deps{
+		Applications: workerApplicationsCarrying{svc: appsSvc},
+		Unable:       "the connector signing key is not in this worker's settings (connectors.signing_key_b64)",
+	}
+	if settings.Connectors.SigningKeyB64 != "" {
+		connKey, err := wire.CenterKey(settings.Connectors.SigningKeyB64)
+		if err != nil {
+			return fmt.Errorf("connector signing key: %w", err)
+		}
+		taskChan, err := mq.Conn.Channel()
+		if err != nil {
+			return fmt.Errorf("connector tasks channel: %w", err)
+		}
+		defer func() { _ = taskChan.Close() }()
+		taskSvc, err := tasks.NewService(
+			tasks.NewBunRepository(db),
+			connRepo,
+			workerApplicationsForTasks{svc: appsSvc},
+			tasks.NewAMQPPublisher(taskChan, settings.RabbitMQ.ConnectorTasksExchange),
+			connKey,
+			nil,
+		)
+		if err != nil {
+			return fmt.Errorf("connector tasks service: %w", err)
+		}
+		sendDeps.Tasks = taskSvc
+	}
+	connector_send.Register(reg, sendDeps)
+
+	// connectors.keep_files — what agents say of their files, from the
+	// lake into connector_files.
+	connector_keepfiles.Register(reg, connector_keepfiles.Deps{
+		Lake:  st,
+		Files: files.NewService(files.NewBunRepository(db), connRepo, nil),
+	})
+
+	// inventory_normalize.estate — what connectors' collects brought,
+	// from the kept task results into the estate.
+	normalize_estate.Register(reg, normalize_estate.Deps{
+		Tasks:  tasks.NewBunRepository(db),
+		Estate: estate.NewService(estate.NewBunRepository(), db, nil),
+	})
+
 	log.Info("action registry ready", slog.Int("actions", len(reg.All())))
 
 	pipelineLoader := &loader.Loader{Actions: nil} // see backplane main for rationale
@@ -325,13 +374,6 @@ func run(log *slog.Logger) error {
 	return nil
 }
 
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
-}
-
 func envInt(key string, fallback int) int {
 	v := os.Getenv(key)
 	if v == "" {
@@ -371,6 +413,37 @@ func envTags(key string) []string {
 // -------- workload_lineage port adapters --------
 
 // workerLineageWorkloadAdapter maps workloads.Repository → workload_lineage.WorkloadReader.
+// workerApplicationsForTasks lets the tasks slice open an application,
+// by its id or its code, for a task.
+type workerApplicationsForTasks struct{ svc *applications.Service }
+
+func (a workerApplicationsForTasks) Open(ctx context.Context, ref string) (*tasks.Application, error) {
+	app, input, err := a.svc.Open(ctx, ref)
+	if errors.Is(err, applications.ErrNotFound) {
+		return nil, fmt.Errorf("%w: %s", tasks.ErrApplicationNotFound, ref)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &tasks.Application{Code: app.Code, Tags: app.RequiredConnectorTags, Input: input, Active: app.IsActive}, nil
+}
+
+// workerApplicationsCarrying names, for connectors.send, the
+// applications in service that carry every one of the tags.
+type workerApplicationsCarrying struct{ svc *applications.Service }
+
+func (a workerApplicationsCarrying) Carrying(ctx context.Context, tags []string) ([]string, error) {
+	apps, err := a.svc.Carrying(ctx, tags)
+	if err != nil {
+		return nil, err
+	}
+	codes := make([]string, 0, len(apps))
+	for _, app := range apps {
+		codes = append(codes, app.Code)
+	}
+	return codes, nil
+}
+
 type workerLineageWorkloadAdapter struct{ repo workloads.Repository }
 
 func (a workerLineageWorkloadAdapter) GetByID(ctx context.Context, id uuid.UUID) (*workload_lineage.WorkloadRef, error) {

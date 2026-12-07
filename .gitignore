@@ -13,8 +13,8 @@ coverage.txt
 .idea/
 .vscode/
 
-# Lake (raw ingest JSONL) and SIEM event log live ONE LEVEL UP at
-# monorepo root — see internal/platform/storage/file.go and
+# Lake (raw ingest JSONL) and SIEM event log live under
+# <monorepo>/infra/local — see internal/platform/storage/file.go and
 # internal/platform/siem/file.go. Belt-and-braces: ignore them inside
 # this subrepo too in case a binary is ever launched with a different
 # cwd by mistake.

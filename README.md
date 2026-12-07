@@ -54,7 +54,7 @@ internal/
 │   └── finding_explanation/      proven finding → cited narrative
 ├── integrations/                 governed systems + connectors
 │   ├── applications/             Application entity + CRUD + matching
-│   └── connectors/               ConnectorInstance registry + RPC
+│   └── connectors/               ConnectorInstance registry, signed tasks, kept results, packages
 ├── platform/                     switchable backends
 │   ├── llm/                      Stream provider, protocol-keyed
 │   │                               (openai-compatible / anthropic / gemini)
@@ -100,8 +100,9 @@ directly — `main.go` wires a small adapter that satisfies the
 - **integrations/** holds the catalog of external systems Aurelion
   governs (Applications) and the runtime registry / transport for the
   backends those applications are served by (ConnectorInstances).
-  Connector implementations themselves live OUTSIDE backplane — they
-  self-register over MQ.
+  Connector implementations themselves live OUTSIDE backplane. A person
+  registers each one by name; its signed heartbeats over MQ keep it
+  online.
 
 ## Bootstrap flow
 
@@ -123,12 +124,18 @@ its own loop instead of (or alongside) the HTTP API.
 
 ```bash
 cp .env.example .env
-cp .secrets.example.json .secrets.json
+cp .secrets.example.json ../infra/local/secrets.json   # then fill it in
+(cd ../infra/local && docker compose up -d)
 make tidy
 make migrate-up   # apply every unapplied migration
 make run          # HTTP API only
 # or: make run-all  # API + worker + ingester + pdp + inference-gateway + log bridges
 ```
+
+Local configuration lives in the monorepo's `infra/local`, not in this
+subrepo: the docker-compose that runs Postgres and RabbitMQ and the
+`secrets.json` that unlocks them sit side by side there. `.env` only
+records how to find it; `make` loads it so the binaries see it.
 
 Postgres and RabbitMQ are expected on `localhost:5432` and
 `localhost:5672`. LLM inference additionally expects the inference
@@ -161,7 +168,7 @@ reference, not here.
 | Area | Representative paths |
 |---|---|
 | Liveness | `GET /healthz` |
-| Integrations | `…/applications` (CRUD + `…/{id}/matching-connector-instances`), `…/connector-instances` |
+| Integrations | `…/applications` (CRUD + `…/{id}/matching-connector-instances`), `…/connector-instances` (register, list, remove) |
 | Identity inventory | `…/persons`, `…/employments`, `…/employee-records`, `…/org-units`, `…/customers`, `…/principals`, `…/workloads`, `…/accounts`, `…/workloads/{id}/lineage` |
 | Access & posture | `…/capability-grants`, `…/persons/{id}/access-profile`, `…/initiatives`, `…/findings`, `…/evidence-chains`, `…/policy-assessment-runs`, `…/policy-evaluation-outcomes` |
 | Credentials & consent | `…/secrets/plain`, `…/secrets/certificates`, `…/consented-applications`, `…/consent-grants` |
@@ -174,5 +181,5 @@ through connector/ingest actions and the assessment engines, not direct
 REST mutation.
 
 `X-Correlation-ID` is echoed (or generated) on every response and
-propagated to events, log entries, and connector RPC calls so a single
+propagated to events, log entries, and connector tasks so a single
 trace id spans the whole call chain.

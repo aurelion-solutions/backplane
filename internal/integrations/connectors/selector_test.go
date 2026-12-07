@@ -5,7 +5,10 @@
 package connectors
 
 import (
+	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -14,15 +17,23 @@ func inst(id string, tags ...string) *ConnectorInstance {
 	return &ConnectorInstance{ID: uuid.New(), InstanceID: id, Tags: tags}
 }
 
-func TestMatching_EmptyRequired_MatchesAll(t *testing.T) {
+// live is a connector that carries tags, announces operations and was
+// heard from a moment before testNow.
+func live(id string, tags []string, operations ...string) *ConnectorInstance {
+	c := inst(id, tags...)
+	c.Operations = operations
+	c.LastSeenAt = testNow.Add(-time.Second)
+	return c
+}
+
+func TestWithNoRequiredTagsNoConnectorMatches(t *testing.T) {
 	pool := []*ConnectorInstance{inst("a"), inst("b", "x"), inst("c", "y", "z")}
-	got := Matching(pool, nil)
-	if len(got) != 3 {
-		t.Fatalf("want 3 matches, got %d", len(got))
+	if got := Matching(pool, nil); len(got) != 0 {
+		t.Fatalf("want no matches, got %d", len(got))
 	}
 }
 
-func TestMatching_RequiresSuperset(t *testing.T) {
+func TestAConnectorMatchesWhenItCarriesEveryRequiredTag(t *testing.T) {
 	pool := []*ConnectorInstance{
 		inst("a", "salesforce"),
 		inst("b", "salesforce", "prod"),
@@ -30,41 +41,66 @@ func TestMatching_RequiresSuperset(t *testing.T) {
 		inst("d", "github"),
 	}
 	got := Matching(pool, []string{"salesforce", "prod"})
-	if len(got) != 2 {
-		t.Fatalf("want 2 matches, got %d", len(got))
+	if len(got) != 2 || got[0].InstanceID != "b" || got[1].InstanceID != "c" {
+		t.Fatalf("want b and c, got %s", names(got))
 	}
-	wantIDs := map[string]bool{"b": true, "c": true}
-	for _, g := range got {
-		if !wantIDs[g.InstanceID] {
-			t.Fatalf("unexpected match %q", g.InstanceID)
+}
+
+func TestATaskGoesToTheFirstLiveConnectorWithTheTagsThatAnnouncesTheOperation(t *testing.T) {
+	silent := live("a.linux", []string{"linux", "msk"}, "collect")
+	silent.LastSeenAt = testNow.Add(-time.Hour)
+	pool := []*ConnectorInstance{
+		silent,
+		live("b.accounts", []string{"linux", "msk"}, "list_accounts"),
+		live("c.linux", []string{"linux", "msk", "spare"}, "collect", "install"),
+		live("d.linux", []string{"linux", "msk"}, "collect"),
+		live("e.linux", []string{"linux", "spb"}, "collect"),
+	}
+	got, err := Choose(pool, []string{"linux", "msk"}, "collect", testNow)
+	if err != nil || got.InstanceID != "c.linux" {
+		t.Fatalf("collect went to %v, %v", got, err)
+	}
+	// The same machine, another operation: another program takes it.
+	got, err = Choose(pool, []string{"linux", "msk"}, "list_accounts", testNow)
+	if err != nil || got.InstanceID != "b.accounts" {
+		t.Fatalf("list_accounts went to %v, %v", got, err)
+	}
+}
+
+func TestWithNoConnectorToSendToTheErrorSaysWhy(t *testing.T) {
+	silent := live("linux.old", []string{"linux"}, "collect")
+	silent.LastSeenAt = testNow.Add(-time.Hour)
+	pool := []*ConnectorInstance{silent, live("ad.msk", []string{"ad"}, "list_accounts")}
+	for _, tc := range []struct {
+		why       string
+		tags      []string
+		operation string
+	}{
+		{"no connector tags are named", nil, "collect"},
+		{"no connector carries the tags jira", []string{"jira"}, "collect"},
+		{`announces "collect": ad.msk`, []string{"ad"}, "collect"},
+		{"silent: linux.old", []string{"linux"}, "collect"},
+	} {
+		got, err := Choose(pool, tc.tags, tc.operation, testNow)
+		if got != nil || !errors.Is(err, ErrNoMatchingInstance) || !strings.Contains(err.Error(), tc.why) {
+			t.Errorf("%v %s: got %v, %v; want it to say %q", tc.tags, tc.operation, got, err, tc.why)
 		}
 	}
 }
 
-func TestPick_TakesFirstMatch(t *testing.T) {
-	pool := []*ConnectorInstance{
-		inst("a", "github"),
-		inst("b", "salesforce", "prod"),
-		inst("c", "salesforce", "prod", "eu"),
+func TestTagsAreTrimmedAndKeptOnceInTheOrderGiven(t *testing.T) {
+	got, err := NormalizeTags([]string{" linux ", "msk", "", "linux", "  "})
+	if err != nil || len(got) != 2 || got[0] != "linux" || got[1] != "msk" {
+		t.Fatalf("got %q, %v", got, err)
 	}
-	got := Pick(pool, []string{"salesforce", "prod"})
-	if got == nil {
-		t.Fatalf("expected a pick")
+	if _, err := NormalizeTags([]string{strings.Repeat("x", 65)}); !errors.Is(err, ErrInvalidTags) {
+		t.Fatalf("a tag of 65 characters: %v", err)
 	}
-	if got.InstanceID != "b" {
-		t.Fatalf("want b (first match), got %q", got.InstanceID)
+	many := make([]string, 33)
+	for i := range many {
+		many[i] = "t" + string(rune('A'+i))
 	}
-}
-
-func TestPick_NoMatch_ReturnsNil(t *testing.T) {
-	pool := []*ConnectorInstance{inst("a", "github")}
-	if got := Pick(pool, []string{"salesforce"}); got != nil {
-		t.Fatalf("want nil, got %+v", got)
-	}
-}
-
-func TestPick_EmptyPool_ReturnsNil(t *testing.T) {
-	if got := Pick(nil, []string{"any"}); got != nil {
-		t.Fatalf("want nil for empty pool")
+	if _, err := NormalizeTags(many); !errors.Is(err, ErrInvalidTags) {
+		t.Fatalf("33 tags: %v", err)
 	}
 }

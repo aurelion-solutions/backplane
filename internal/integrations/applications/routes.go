@@ -6,7 +6,9 @@ package applications
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -26,7 +28,8 @@ type MatchingProvider interface {
 // RegisterRoutes mounts the Application HTTP surface on g. The matcher
 // parameter wires the cross-slice connectors lookup; pass nil only when
 // the connectors slice is intentionally disabled.
-func RegisterRoutes(g *echo.Group, svc *Service, matcher MatchingProvider) {
+// targets serves an application's target; nil leaves those routes out.
+func RegisterRoutes(g *echo.Group, svc *Service, matcher MatchingProvider, targets *Targets) {
 	g.GET("/applications", listHandler(svc))
 	g.POST("/applications", createHandler(svc))
 	g.PATCH("/applications/:id", patchHandler(svc))
@@ -34,6 +37,55 @@ func RegisterRoutes(g *echo.Group, svc *Service, matcher MatchingProvider) {
 	if matcher != nil {
 		g.GET("/applications/:id/matching-connector-instances", matchingHandler(svc, matcher))
 	}
+	if targets != nil {
+		g.GET("/applications/:id/target", getTargetHandler(targets))
+		g.PUT("/applications/:id/target", putTargetHandler(targets))
+	}
+}
+
+func getTargetHandler(targets *Targets) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		id, err := uuid.Parse(c.Param("id"))
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, errorBody(err))
+		}
+		view, err := targets.Get(c.Request().Context(), id)
+		if err != nil {
+			return targetError(c, err)
+		}
+		return c.JSON(http.StatusOK, view)
+	}
+}
+
+func putTargetHandler(targets *Targets) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		id, err := uuid.Parse(c.Param("id"))
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, errorBody(err))
+		}
+		// Decoded by hand: Bind would mix the path's id into the block.
+		var block map[string]any
+		if err := json.NewDecoder(c.Request().Body).Decode(&block); err != nil || block == nil {
+			return c.JSON(http.StatusBadRequest, errorBody(fmt.Errorf("%w: the target must be a JSON object", ErrInvalid)))
+		}
+		view, err := targets.Set(c.Request().Context(), id, block)
+		if err != nil {
+			return targetError(c, err)
+		}
+		return c.JSON(http.StatusOK, view)
+	}
+}
+
+func targetError(c echo.Context, err error) error {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return c.JSON(http.StatusNotFound, errorBody(err))
+	case errors.Is(err, ErrInvalid):
+		return c.JSON(http.StatusBadRequest, errorBody(err))
+	case errors.Is(err, ErrNoConnector), errors.Is(err, ErrConnectorsDisagree):
+		return c.JSON(http.StatusConflict, errorBody(err))
+	}
+	return c.JSON(http.StatusInternalServerError, errorBody(err))
 }
 
 func listHandler(svc *Service) echo.HandlerFunc {
@@ -53,11 +105,13 @@ func createHandler(svc *Service) echo.HandlerFunc {
 			return c.JSON(http.StatusBadRequest, errorBody(err))
 		}
 		app, err := svc.Create(c.Request().Context(), in)
-		if err != nil {
-			if errors.Is(err, ErrCodeAlreadyExists) {
-				return c.JSON(http.StatusConflict, errorBody(err))
-			}
+		switch {
+		case errors.Is(err, ErrCodeAlreadyExists), errors.Is(err, ErrObjectLinked):
+			return c.JSON(http.StatusConflict, errorBody(err))
+		case errors.Is(err, ErrInvalid):
 			return c.JSON(http.StatusBadRequest, errorBody(err))
+		case err != nil:
+			return c.JSON(http.StatusInternalServerError, errorBody(err))
 		}
 		return c.JSON(http.StatusCreated, app)
 	}
@@ -74,15 +128,15 @@ func patchHandler(svc *Service) echo.HandlerFunc {
 			return c.JSON(http.StatusBadRequest, errorBody(err))
 		}
 		app, err := svc.Update(c.Request().Context(), id, in)
-		if err != nil {
-			switch {
-			case errors.Is(err, ErrNotFound):
-				return c.JSON(http.StatusNotFound, errorBody(err))
-			case errors.Is(err, ErrCodeAlreadyExists):
-				return c.JSON(http.StatusConflict, errorBody(err))
-			default:
-				return c.JSON(http.StatusBadRequest, errorBody(err))
-			}
+		switch {
+		case errors.Is(err, ErrNotFound):
+			return c.JSON(http.StatusNotFound, errorBody(err))
+		case errors.Is(err, ErrCodeAlreadyExists):
+			return c.JSON(http.StatusConflict, errorBody(err))
+		case errors.Is(err, ErrInvalid), errors.Is(err, ErrNoFields):
+			return c.JSON(http.StatusBadRequest, errorBody(err))
+		case err != nil:
+			return c.JSON(http.StatusInternalServerError, errorBody(err))
 		}
 		return c.JSON(http.StatusOK, app)
 	}

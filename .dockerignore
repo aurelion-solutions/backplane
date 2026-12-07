@@ -1,0 +1,6 @@
+.env
+.secrets.json
+.git
+bin/
+scripts/
+*.md

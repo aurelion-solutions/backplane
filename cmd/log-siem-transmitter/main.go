@@ -27,7 +27,7 @@ import (
 
 const (
 	logLevel  = "info"
-	queueName = "aurelion.logs.siem"
+	queueName = "au.logs.siem"
 )
 
 // siemProviders are fanned out via siem.MultiSink — every Event goes
@@ -48,7 +48,7 @@ func main() {
 func printBanner() {
 	fmt.Println("log-siem-transmitter — MQ → SIEM bridge for log events")
 	fmt.Println()
-	fmt.Printf("  Reads %s from the aurelion.logs topic exchange.\n", queueName)
+	fmt.Printf("  Reads %s from the au.logs topic exchange.\n", queueName)
 	fmt.Println("  Forwards every Event into the configured SIEM sink.")
 	fmt.Println("  No HTTP, no buffer — pure delivery path.")
 	fmt.Println()
@@ -57,17 +57,7 @@ func printBanner() {
 func run(log *slog.Logger) error {
 	_ = godotenv.Load()
 
-	providerName := envOr("AURELION_SECRET_PROVIDER", "file")
-	secretsFile := envOr("AURELION_SECRETS_FILE", ".secrets.json")
-
-	sf := secretmanagers.NewFactory()
-	secretmanagers.RegisterFile(sf, secretsFile)
-	secretmanagers.RegisterVault(sf)
-	secretmanagers.RegisterOpenBao(sf)
-	secretmanagers.RegisterAkeyless(sf)
-	secretmanagers.RegisterConjur(sf)
-
-	sm, err := sf.Get(providerName)
+	sm, err := secretmanagers.FromEnv()
 	if err != nil {
 		return err
 	}
@@ -139,11 +129,4 @@ func run(log *slog.Logger) error {
 		BindingKeys: []string{"#"},
 		Handler:     handler,
 	})
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }

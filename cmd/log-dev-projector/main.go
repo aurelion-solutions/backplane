@@ -32,7 +32,7 @@ import (
 
 const (
 	logLevel    = "info"
-	queueName   = "aurelion.logs.buffer"
+	queueName   = "au.logs.buffer"
 	httpAddr    = ":8001"
 	bufferSize  = 1000
 	defaultRead = 100
@@ -50,7 +50,7 @@ func main() {
 func printBanner() {
 	fmt.Println("log-dev-projector — in-memory log viewer for local development")
 	fmt.Println()
-	fmt.Printf("  Reads %s from the aurelion.logs topic exchange.\n", queueName)
+	fmt.Printf("  Reads %s from the au.logs topic exchange.\n", queueName)
 	fmt.Println("  Buffers events in memory with FIFO eviction. Restart wipes the buffer.")
 	fmt.Println()
 	fmt.Printf("  HTTP listening on %s\n", httpAddr)
@@ -62,17 +62,7 @@ func printBanner() {
 func run(log *slog.Logger) error {
 	_ = godotenv.Load()
 
-	providerName := envOr("AURELION_SECRET_PROVIDER", "file")
-	secretsFile := envOr("AURELION_SECRETS_FILE", ".secrets.json")
-
-	sf := secretmanagers.NewFactory()
-	secretmanagers.RegisterFile(sf, secretsFile)
-	secretmanagers.RegisterVault(sf)
-	secretmanagers.RegisterOpenBao(sf)
-	secretmanagers.RegisterAkeyless(sf)
-	secretmanagers.RegisterConjur(sf)
-
-	sm, err := sf.Get(providerName)
+	sm, err := secretmanagers.FromEnv()
 	if err != nil {
 		return err
 	}
@@ -216,11 +206,4 @@ func (r *ringBuffer) handler() http.Handler {
 		})
 	})
 	return mux
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }

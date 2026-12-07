@@ -17,21 +17,27 @@ var codeRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // CreatePayload is the POST /applications body.
 type CreatePayload struct {
-	Name                  string         `json:"name"`
-	Code                  string         `json:"code"`
-	Config                map[string]any `json:"config,omitempty"`
+	Name   string         `json:"name"`
+	Code   string         `json:"code"`
+	Config map[string]any `json:"config,omitempty"`
+	// Secrets is the secret half of a task's input: kept by the secret
+	// manager and never shown.
+	Secrets               map[string]any `json:"secrets,omitempty"`
 	RequiredConnectorTags []string       `json:"required_connector_tags,omitempty"`
 	IsActive              *bool          `json:"is_active,omitempty"`
+	// ObjectID makes the system of an estate object found: its addresses
+	// are the hosts of the config, unless the config names some.
+	ObjectID *string `json:"object_id,omitempty"`
 }
 
 // Validate enforces the wire contract before the service layer runs.
 func (p CreatePayload) Validate() error {
 	name := strings.TrimSpace(p.Name)
 	if name == "" || len(name) > 255 {
-		return fmt.Errorf("applications: name must be 1..255 characters")
+		return fmt.Errorf("%w: name must be 1..255 characters", ErrInvalid)
 	}
 	if !codeRe.MatchString(p.Code) {
-		return fmt.Errorf("applications: code must match %s", codeRe.String())
+		return fmt.Errorf("%w: code must match %s", ErrInvalid, codeRe.String())
 	}
 	return nil
 }
@@ -39,16 +45,20 @@ func (p CreatePayload) Validate() error {
 // PatchPayload is the PATCH /applications/{id} body. Every field is
 // optional; the service rejects a payload with no fields set.
 type PatchPayload struct {
-	Name                  *string        `json:"name,omitempty"`
-	Code                  *string        `json:"code,omitempty"`
-	Config                map[string]any `json:"config,omitempty"`
+	Name   *string        `json:"name,omitempty"`
+	Code   *string        `json:"code,omitempty"`
+	Config map[string]any `json:"config,omitempty"`
+	// Secrets take the place of the ones kept; {} forgets them. Left
+	// out, the secrets kept stay as they are.
+	Secrets               map[string]any `json:"secrets,omitempty"`
 	RequiredConnectorTags []string       `json:"required_connector_tags,omitempty"`
 	IsActive              *bool          `json:"is_active,omitempty"`
 }
 
 // HasAny reports whether at least one mutable field is set.
 func (p PatchPayload) HasAny() bool {
-	return p.Name != nil || p.Code != nil || p.Config != nil || p.RequiredConnectorTags != nil || p.IsActive != nil
+	return p.Name != nil || p.Code != nil || p.Config != nil || p.Secrets != nil ||
+		p.RequiredConnectorTags != nil || p.IsActive != nil
 }
 
 // Validate enforces field constraints on the present fields only.
@@ -59,11 +69,11 @@ func (p PatchPayload) Validate() error {
 	if p.Name != nil {
 		name := strings.TrimSpace(*p.Name)
 		if name == "" || len(name) > 255 {
-			return fmt.Errorf("applications: name must be 1..255 characters")
+			return fmt.Errorf("%w: name must be 1..255 characters", ErrInvalid)
 		}
 	}
 	if p.Code != nil && !codeRe.MatchString(*p.Code) {
-		return fmt.Errorf("applications: code must match %s", codeRe.String())
+		return fmt.Errorf("%w: code must match %s", ErrInvalid, codeRe.String())
 	}
 	return nil
 }

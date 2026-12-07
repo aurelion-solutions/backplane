@@ -6,24 +6,24 @@ package connectors
 
 import "errors"
 
-// ErrInstanceNotFound is returned when a ConnectorInstance with the
-// requested instance_id (or uuid) is not registered.
+// ErrInstanceNotFound is returned when no connector is registered under
+// the requested name.
 var ErrInstanceNotFound = errors.New("connectors: instance not found")
 
-// ErrNoMatchingInstance is returned when no online instance satisfies
-// the supplied required-tag set.
-var ErrNoMatchingInstance = errors.New("connectors: no online instance matches required tags")
+// ErrNoMatchingInstance is returned when a task has no connector to go
+// to: none that carries every required tag, announces the operation
+// and is online. What wraps it says which of these failed.
+var ErrNoMatchingInstance = errors.New("connectors: no connector to send to")
 
-// ErrRPCStatus wraps a non-ok status returned by the remote connector.
-// Callers can errors.As it to read the status and remote message.
-type ErrRPCStatus struct {
-	Status  string
-	Message string
-}
+// ErrInvalidTags is returned for tags a connector cannot be given: too
+// many of them, or one that is too long.
+var ErrInvalidTags = errors.New("connectors: invalid tags")
 
-func (e *ErrRPCStatus) Error() string {
-	if e.Status == "" {
-		return "connectors: rpc returned error: " + e.Message
-	}
-	return "connectors: rpc returned status=" + e.Status + ": " + e.Message
-}
+// ErrInvalidName is returned when a connector is registered under a name
+// that cannot be one: lower-case letters, digits, dots and dashes only.
+var ErrInvalidName = errors.New("connectors: name must be lower-case letters, digits, dots and dashes")
+
+// ErrHeartbeatRefused is returned for a heartbeat the registry must not
+// act on: from a name nobody registered, signed with another key,
+// announcing other keys than the registered ones, or not a heartbeat.
+var ErrHeartbeatRefused = errors.New("connectors: heartbeat refused")

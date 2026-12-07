@@ -5,10 +5,13 @@ domain entity — the catalog of external systems Aurelion governs (an
 HRIS, an IdP, a SaaS app, a database). It is the place where "what do we
 govern" is recorded.
 
-An Application points at the connector instances that can reach it
-through **tag-set matching**: a connector qualifies when its tag set
-covers the Application's `required_connector_tags`. The Application owns
-the requirement; the live matching lives in [connectors](../connectors/).
+An Application is also what a connector is sent to. A task for it goes
+to a connector that carries every one of its `required_connector_tags`
+— tags an admin gave the connector when registering it — announces the
+operation and is online; the choosing lives in
+[connectors](../connectors/), the sending in
+[connectors/tasks](../connectors/tasks/). The task carries the
+application's whole input: its `config`, with its secrets laid over it.
 
 ## The entity
 
@@ -16,8 +19,10 @@ the requirement; the live matching lives in [connectors](../connectors/).
 |---|---|
 | `name` | Human label (1..255 chars). |
 | `code` | Stable machine identifier, unique, pattern-validated. The unique key clients pin to. |
-| `config` | Free-form JSON for connector/app-specific settings. |
-| `required_connector_tags` | The tag set a connector instance must cover to serve this application. |
+| `config` | The open half of a task's input, a JSON object: an address, a port, a user name. Shown by every read. |
+| `secrets` | The secret half: a password, a key, a token. Written on create and update, kept by the secret manager under `applications/<id>`, never answered back. |
+| `has_secrets` | Whether there are secrets kept. |
+| `required_connector_tags` | The tags a connector must carry, every one of them, to be sent this application's tasks. With none, no connector is. Trimmed, kept once, at most 32 of 64 characters each. |
 | `is_active` | Whether the application is in service. Decommission flips it false. |
 | `owner` | Accountable party (email / team handle), nullable. Carried as **inventory data**, not UI-managed config — findings on this application's accounts inherit it for routing. |
 
@@ -27,18 +32,26 @@ breaking change for every consumer.
 
 ## Service rules
 
-- **Create / Update** validate the payload, normalise tags + config to
-  non-nil, and translate the Postgres `23505 / uq_applications_code`
-  unique violation into the typed `ErrCodeAlreadyExists`.
+- **Create / Update** validate the payload (`ErrInvalid`), normalise
+  tags + config, and translate the Postgres `23505 /
+  uq_applications_code` unique violation into the typed
+  `ErrCodeAlreadyExists`. Secrets are kept before the row: an
+  application is never kept as having secrets that are not there.
 - **Update** is a partial patch — an empty patch returns `ErrNoFields`.
+  `secrets` left out stay as they are; `{}` forgets them.
+- **Open** finds an application by its id or its code and puts its
+  config and its secrets together into a task's input; where both name
+  a field, the secret one stands. **Carrying** lists the applications in
+  service whose tags include every one given — what `connectors.send`
+  sends to when a schedule names tags.
 - **Decommission** flips `is_active` false and emits
   `inventory.application.decommissioned`. It is idempotent: calling it on
   an already-inactive application is allowed and still emits the event.
   Per the engine rules, the **service is the only event emitter** — the
   emit happens after the state change lands, and a failed emit fails the
   call.
-- **Delete** hard-removes the row (distinct from decommission, which
-  keeps the audit trail).
+- **Delete** hard-removes the row and its secrets (distinct from
+  decommission, which keeps the audit trail).
 
 ## HTTP surface
 
@@ -47,10 +60,13 @@ Mounted under `/api/v0`:
 | Method | Path | Description |
 |---|---|---|
 | GET | `/applications` | List all, ordered by name. |
-| POST | `/applications` | Create. 409 on duplicate code. |
+| POST | `/applications` | Create. 400 on an invalid payload, 409 on duplicate code. |
 | PATCH | `/applications/:id` | Partial update. |
-| DELETE | `/applications/:id` | Hard delete. |
-| GET | `/applications/:id/matching-connector-instances` | Connector instances whose tags satisfy this application (`?online_only=false` to include offline). |
+| DELETE | `/applications/:id` | Hard delete, with its secrets. |
+| GET | `/applications/:id/matching-connector-instances` | Connectors that carry every tag of this application (`?online_only=false` to include offline). None when it has no tags. |
+
+A task for an application is sent with `POST /connector-tasks`
+`{"application": "<id or code>", "operation": …}`.
 
 ## Cross-slice boundary
 

@@ -21,8 +21,8 @@ import (
 // Default ingest exchange + queue. Topic exchange so a future
 // per-dataset consumer fan-out is just an extra binding.
 const (
-	DefaultExchange = "aurelion.ingest"
-	DefaultQueue    = "aurelion.ingest.records"
+	DefaultExchange = "au.ingest"
+	DefaultQueue    = "au.ingest.records"
 )
 
 // FlushSize is the per-bucket record cap that triggers a Process
@@ -53,6 +53,17 @@ type Config struct {
 	Queue    string
 	Service  *inventory_ingest.Service
 	Log      *slog.Logger
+	// Signed names the dataset types that travel signed, each with the
+	// Opener that checks its messages.
+	Signed map[string]Opener
+}
+
+// Opener checks one signed message off the ingest exchange and answers
+// who sent it and the record the lake keeps for it. A message of a
+// signed dataset type is taken only when its Opener takes it: the
+// source header is not believed.
+type Opener interface {
+	Open(ctx context.Context, raw []byte) (source string, record map[string]any, err error)
 }
 
 // Run blocks until ctx is cancelled, consuming records from the
@@ -83,7 +94,7 @@ func Run(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("ingest_mq: consume: %w", err)
 	}
 
-	state := newState(cfg.Service, log)
+	state := newState(cfg.Service, log, cfg.Signed)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 
@@ -122,38 +133,53 @@ type state struct {
 	log     *slog.Logger
 	buckets map[bucketKey]*bucket
 	channel *amqp.Channel
+	signed  map[string]Opener
 }
 
-func newState(svc *inventory_ingest.Service, log *slog.Logger) *state {
+func newState(svc *inventory_ingest.Service, log *slog.Logger, signed map[string]Opener) *state {
 	return &state{
 		svc:     svc,
 		log:     log,
 		buckets: map[bucketKey]*bucket{},
+		signed:  signed,
 	}
+}
+
+// read tells which bucket a delivery goes to and the record it carries.
+// A message of a signed dataset type is its Opener's to judge; any
+// other is taken at its headers' word.
+func (s *state) read(ctx context.Context, d amqp.Delivery) (bucketKey, map[string]any, error) {
+	datasetType := d.RoutingKey
+	if opener, ok := s.signed[datasetType]; ok {
+		source, rec, err := opener.Open(ctx, d.Body)
+		if err != nil {
+			return bucketKey{}, nil, err
+		}
+		return bucketKey{source: source, datasetType: datasetType}, rec, nil
+	}
+	source, _ := headerString(d, HeaderSource)
+	correlationID, _ := headerString(d, HeaderCorrelationID)
+	if source == "" || datasetType == "" {
+		return bucketKey{}, nil, fmt.Errorf("missing source or dataset_type (source %q)", source)
+	}
+	var rec map[string]any
+	if err := json.Unmarshal(d.Body, &rec); err != nil {
+		return bucketKey{}, nil, fmt.Errorf("malformed record: %w", err)
+	}
+	return bucketKey{source: source, datasetType: datasetType, correlationID: correlationID}, rec, nil
 }
 
 // append parses a single delivery and adds it to the matching bucket.
 // On malformed messages we nack with requeue=false (DLQ territory)
 // rather than retry-loop on garbage.
 func (s *state) append(ctx context.Context, d amqp.Delivery) {
-	source, _ := headerString(d, HeaderSource)
-	correlationID, _ := headerString(d, HeaderCorrelationID)
-	datasetType := d.RoutingKey
-	if source == "" || datasetType == "" {
-		s.log.Warn("ingest_mq: dropping message with missing source / dataset_type",
-			slog.String("routing_key", datasetType), slog.String("source", source))
+	key, rec, err := s.read(ctx, d)
+	if err != nil {
+		s.log.Warn("ingest_mq: dropping message",
+			slog.Any("err", err), slog.String("dataset_type", d.RoutingKey))
 		_ = d.Nack(false, false)
 		return
 	}
-	var rec map[string]any
-	if err := json.Unmarshal(d.Body, &rec); err != nil {
-		s.log.Warn("ingest_mq: dropping malformed record",
-			slog.Any("err", err), slog.String("dataset_type", datasetType))
-		_ = d.Nack(false, false)
-		return
-	}
-
-	key := bucketKey{source: source, datasetType: datasetType, correlationID: correlationID}
 
 	s.mu.Lock()
 	b, ok := s.buckets[key]

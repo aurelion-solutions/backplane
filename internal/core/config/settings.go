@@ -32,4 +32,5 @@ type Settings struct {
 	OAuth      OAuth
 	MFA        MFA
 	Mail       Mail
+	Connectors Connectors
 }

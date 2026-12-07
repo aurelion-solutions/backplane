@@ -2,6 +2,14 @@
 
 CMDS := backplane worker ingester pdp inference-gateway log-siem-transmitter log-dev-projector migrate
 
+# Where the secret store lives. The binaries read plain environment
+# variables, so .env has to be loaded here or it is decorative — and the
+# secrets it points at now sit outside this subrepo, in infra/local.
+ifneq (,$(wildcard .env))
+include .env
+export
+endif
+
 tidy:
 	go mod tidy
 
@@ -24,15 +32,16 @@ run:
 # Run every binary in the foreground, multiplexed into this terminal.
 # Output from all binaries interleaves; Ctrl+C kills the whole group.
 # migrate is a one-shot tool, not a long-running process — skipped here.
-.ONESHELL:
+# One shell command on purpose: macOS ships GNU make 3.81, which ignores
+# .ONESHELL, so separate recipe lines would lose the exports and the trap.
 run-all: build
-	@trap 'kill 0' SIGINT SIGTERM
-	export AURELION_INGESTER_INSTANCE_ID=$${AURELION_INGESTER_INSTANCE_ID:-ingester-dev}
-	export AURELION_PDP_INSTANCE_ID=$${AURELION_PDP_INSTANCE_ID:-pdp-dev}
+	@trap 'kill 0' SIGINT SIGTERM; \
+	export AURELION_INGESTER_INSTANCE_ID=$${AURELION_INGESTER_INSTANCE_ID:-ingester-dev}; \
+	export AURELION_PDP_INSTANCE_ID=$${AURELION_PDP_INSTANCE_ID:-pdp-dev}; \
 	for c in backplane worker ingester pdp inference-gateway log-siem-transmitter log-dev-projector; do \
 		echo "→ starting $$c"; \
 		./bin/$$c & \
-	done
+	done; \
 	wait
 
 test:

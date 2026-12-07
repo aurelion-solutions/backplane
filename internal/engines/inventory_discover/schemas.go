@@ -7,20 +7,26 @@ package inventory_discover
 import (
 	"fmt"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // FetchPayload is the POST /discover/runs body.
 type FetchPayload struct {
-	ConnectorInstanceID string         `json:"connector_instance_id"`
-	Operation           string         `json:"operation"`
-	DatasetType         string         `json:"dataset_type"`
-	Payload             map[string]any `json:"payload,omitempty"`
+	// ApplicationID is the application to collect from: its task goes to
+	// the connector its tags choose, with its whole input.
+	ApplicationID string `json:"application_id"`
+	Operation     string `json:"operation"`
+	DatasetType   string `json:"dataset_type"`
+	// Payload adds fields to the task's input; where the application's
+	// own input names one, the application's stands.
+	Payload map[string]any `json:"payload,omitempty"`
 }
 
 // Validate enforces envelope shape.
 func (p FetchPayload) Validate() error {
-	if err := validateIdentifier("connector_instance_id", p.ConnectorInstanceID, 255); err != nil {
-		return err
+	if _, err := uuid.Parse(strings.TrimSpace(p.ApplicationID)); err != nil {
+		return fmt.Errorf("%w: application_id must be an application's id", ErrInvalidEnvelope)
 	}
 	if err := validateIdentifier("operation", p.Operation, 128); err != nil {
 		return err

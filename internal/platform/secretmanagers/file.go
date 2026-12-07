@@ -134,6 +134,9 @@ func encodeValue(v any) (string, error) {
 // RegisterFile wires the "file" provider into f.
 func RegisterFile(f *Factory, path string) {
 	f.Register("file", func() (FullManager, error) {
+		if path == "" {
+			return nil, errors.New("AURELION_SECRETS_FILE is not set; the file provider needs a path. See .env.example")
+		}
 		return NewFile(path), nil
 	})
 }

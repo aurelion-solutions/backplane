@@ -33,8 +33,8 @@
 //
 // Optional env (defaults shown):
 //   - AURELION_PDP_HTTP_ADDR (:8100) — HTTP bind address.
-//   - AURELION_SECRET_PROVIDER (file)
-//   - AURELION_SECRETS_FILE (.secrets.json)
+//   - AURELION_SECRET_PROVIDER, required
+//   - AURELION_SECRETS_FILE, required for the file provider
 package main
 
 import (
@@ -126,17 +126,7 @@ func run(log *slog.Logger) error {
 	}
 	log = log.With(slog.String("instance_id", instanceID))
 
-	providerName := envOr("AURELION_SECRET_PROVIDER", "file")
-	secretsFile := envOr("AURELION_SECRETS_FILE", ".secrets.json")
-
-	sf := secretmanagers.NewFactory()
-	secretmanagers.RegisterFile(sf, secretsFile)
-	secretmanagers.RegisterVault(sf)
-	secretmanagers.RegisterOpenBao(sf)
-	secretmanagers.RegisterAkeyless(sf)
-	secretmanagers.RegisterConjur(sf)
-
-	sm, err := sf.Get(providerName)
+	sm, err := secretmanagers.FromEnv()
 	if err != nil {
 		return fmt.Errorf("secret provider: %w", err)
 	}

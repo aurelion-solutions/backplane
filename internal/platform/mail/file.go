@@ -15,9 +15,10 @@ import (
 )
 
 // DefaultOutboxDir is the directory the dev backend drops messages into
-// when no override is supplied. One level above each binary's cwd (like
-// the dev event log) so the outbox is monorepo-wide, not per-subrepo.
-const DefaultOutboxDir = "../.mail"
+// when no override is supplied. It sits in the monorepo's local infra
+// directory (like the dev event log), so the outbox is monorepo-wide,
+// not per-subrepo.
+const DefaultOutboxDir = "../infra/local/.mail"
 
 // FileSender is the development backend: instead of talking to a mail
 // server it writes each message as a self-contained RFC 5322 `.eml` file

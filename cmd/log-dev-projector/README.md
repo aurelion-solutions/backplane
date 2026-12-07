@@ -7,8 +7,8 @@ them instead of standing up a SIEM.
 ## What it does
 
 1. Connects to RabbitMQ.
-2. Declares a durable queue `aurelion.logs.buffer` bound to the
-   `aurelion.logs` topic exchange with binding key `#` (catch-all).
+2. Declares a durable queue `au.logs.buffer` bound to the
+   `au.logs` topic exchange with binding key `#` (catch-all).
 3. Consumes every published log Event, parses it as JSON, and pushes
    it into an in-memory ring of size `bufferSize` (default 1000).
    On overflow the oldest event is evicted FIFO.

@@ -2,27 +2,21 @@
 //
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package inventory_discover orchestrates pull-side ingest.
+// Package inventory_discover asks a connector to run a discover
+// operation on an application and tracks the run.
 //
-// The engine creates a DiscoverRun row, dispatches a "go discover"
-// command to the connector via the existing connectors RPC channel
-// (fire-and-forget — the actual reply is async), and then waits for
-// completion events the connector emits as it streams records into
-// the lake through inventory_ingest.
+// The engine creates a DiscoverRun row, sends a signed task for the
+// application through the connector tasks slice — which chooses the
+// connector by the application's tags — without waiting for its
+// result, and is told later where the task got (Service.Advance):
+// taken → running, a result ok → completed, any other result → failed.
+// A run the connector is silent about is marked timed_out by a sweep.
 //
 // What this engine is NOT:
-//   - it does not stream records itself,
+//   - it does not read or parse the connector's report — the raw
+//     report is kept by the tasks slice,
 //   - it does not write to the lake,
-//   - it does not validate or normalise record payloads.
 //
-// Those concerns belong to the connector (which publishes records
-// directly into the aurelion.ingest MQ exchange) and to
-// inventory_ingest (which dedupes and writes). This engine just
-// tracks lifecycle: dispatched → running → completed / failed /
-// timed_out.
-//
-// The correlation_id stamped on the DiscoverRun travels with every
-// record the connector publishes for this run, so an operator can
-// look up "how many records did discover X bring in" by counting
-// audit rows in inventory_ingest with the same correlation_id.
+// The correlation_id stamped on the DiscoverRun is the task's, so the
+// run's task and its results are found by it.
 package inventory_discover

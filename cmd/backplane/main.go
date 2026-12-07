@@ -7,7 +7,7 @@
 //
 //	envvars → secretmanagers.Factory → secretmanagers.Manager → config.Settings →
 //	logger → postgres.DB → rabbitmq.Conn → events sink → storage →
-//	siem → llm → connector RPC client → registration consumer →
+//	siem → llm → connector registry + tasks → heartbeat and results consumers →
 //	integrations + inventory services → webserver → serve.
 //
 // Each factory fails fast: an unreachable dependency at startup aborts
@@ -18,6 +18,8 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,8 +32,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	amqp "github.com/rabbitmq/amqp091-go"
 
 	"github.com/aurelion-solutions/backplane/internal/core/cartridges"
 	"github.com/aurelion-solutions/backplane/internal/core/config"
@@ -64,10 +64,17 @@ import (
 	normalize_access_grant "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/access_grant_record"
 	normalize_account "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/account"
 	normalize_employee "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/employee"
+	normalize_estate "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/estate"
 	normalize_orgunit "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/orgunit"
 	normalize_person "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/person"
 	"github.com/aurelion-solutions/backplane/internal/integrations/applications"
 	"github.com/aurelion-solutions/backplane/internal/integrations/connectors"
+	connector_keepfiles "github.com/aurelion-solutions/backplane/internal/integrations/connectors/actions/keepfiles"
+	connector_send "github.com/aurelion-solutions/backplane/internal/integrations/connectors/actions/send"
+	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/files"
+	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/packages"
+	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/tasks"
+	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/wire"
 	"github.com/aurelion-solutions/backplane/internal/inventory/access_profile"
 	"github.com/aurelion-solutions/backplane/internal/inventory/accounts"
 	"github.com/aurelion-solutions/backplane/internal/inventory/capabilities"
@@ -80,6 +87,7 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/inventory/employee_records"
 	"github.com/aurelion-solutions/backplane/internal/inventory/employment_record_matches"
 	"github.com/aurelion-solutions/backplane/internal/inventory/employments"
+	"github.com/aurelion-solutions/backplane/internal/inventory/estate"
 	"github.com/aurelion-solutions/backplane/internal/inventory/evidence_chain"
 	"github.com/aurelion-solutions/backplane/internal/inventory/findings"
 	"github.com/aurelion-solutions/backplane/internal/inventory/initiatives"
@@ -141,17 +149,7 @@ func printBanner() {
 func run(log *slog.Logger) error {
 	_ = godotenv.Load()
 
-	providerName := envOr("AURELION_SECRET_PROVIDER", "file")
-	secretsFile := envOr("AURELION_SECRETS_FILE", ".secrets.json")
-
-	sf := secretmanagers.NewFactory()
-	secretmanagers.RegisterFile(sf, secretsFile)
-	secretmanagers.RegisterVault(sf)
-	secretmanagers.RegisterOpenBao(sf)
-	secretmanagers.RegisterAkeyless(sf)
-	secretmanagers.RegisterConjur(sf)
-
-	sm, err := sf.Get(providerName)
+	sm, err := secretmanagers.FromEnv()
 	if err != nil {
 		return err
 	}
@@ -191,9 +189,9 @@ func run(log *slog.Logger) error {
 		Exchanges: []rabbitmq.Exchange{
 			{Name: settings.RabbitMQ.EventsExchange, Type: rabbitmq.Topic},
 			{Name: settings.RabbitMQ.LogsExchange, Type: rabbitmq.Topic},
-			{Name: settings.RabbitMQ.ConnectorCommandsExchange, Type: rabbitmq.Direct},
-			{Name: settings.RabbitMQ.ConnectorResponsesExchange, Type: rabbitmq.Direct},
-			{Name: settings.RabbitMQ.ConnectorRegistrationExchange, Type: rabbitmq.Topic},
+			{Name: settings.RabbitMQ.ConnectorTasksExchange, Type: rabbitmq.Direct},
+			{Name: settings.RabbitMQ.ConnectorResultsExchange, Type: rabbitmq.Topic},
+			{Name: settings.RabbitMQ.ConnectorHeartbeatsExchange, Type: rabbitmq.Topic},
 			{Name: ingest_mq.DefaultExchange, Type: rabbitmq.Topic},
 		},
 	}
@@ -325,27 +323,45 @@ func run(log *slog.Logger) error {
 		slog.String("model", llmActive.Model),
 	)
 
-	rpc := rabbitmq.NewRPCClient(mq.Conn, rabbitmq.RPCClientConfig{
-		ResponsesExchange: settings.RabbitMQ.ConnectorResponsesExchange,
-	})
-	if err := rpc.Start(ctx); err != nil {
-		return fmt.Errorf("connector rpc start: %w", err)
-	}
-	defer func() { _ = rpc.Close() }()
-	log.Info("connector rpc client started",
-		slog.String("client_id", rpc.ClientID()),
-		slog.String("responses_exchange", settings.RabbitMQ.ConnectorResponsesExchange),
-	)
-
-	lakeReader := lakeReaderAdapter{factory: stf}
-	_ = connectors.NewRPCClient(rpc, lakeReader, settings.RabbitMQ.ConnectorCommandsExchange)
-
 	// Integrations -----------------------------------------------------
 	appsRepo := applications.NewBunRepository(db)
-	appsSvc := applications.NewService(appsRepo, eventsSink, nil)
+	appsSvc := applications.NewService(appsRepo, eventsSink, sm, nil)
 
 	connRepo := connectors.NewBunRepository(db)
-	connSvc := connectors.NewService(connRepo, nil)
+	connKey, err := connectorSigningKey(settings.Connectors.SigningKeyB64)
+	if err != nil {
+		return fmt.Errorf("connector signing key: %w", err)
+	}
+	if settings.Connectors.SigningKeyB64 == "" {
+		log.Warn("connector signing key is ephemeral — registration strings will not survive a restart")
+	}
+	connSvc, err := connectors.NewService(connRepo, connKey.Public().(ed25519.PublicKey), nil)
+	if err != nil {
+		return fmt.Errorf("connectors service: %w", err)
+	}
+
+	taskChan, err := mq.Conn.Channel()
+	if err != nil {
+		return fmt.Errorf("connector tasks channel: %w", err)
+	}
+	defer func() { _ = taskChan.Close() }()
+	taskSvc, err := tasks.NewService(
+		tasks.NewBunRepository(db),
+		connRepo,
+		applicationsForTasks{svc: appsSvc},
+		tasks.NewAMQPPublisher(taskChan, settings.RabbitMQ.ConnectorTasksExchange),
+		connKey,
+		nil,
+	)
+	if err != nil {
+		return fmt.Errorf("connector tasks service: %w", err)
+	}
+	connector_send.Register(actionReg, connector_send.Deps{Applications: applicationsCarrying{svc: appsSvc}, Tasks: taskSvc})
+	fileSvc := files.NewService(files.NewBunRepository(db), connRepo, nil)
+	connector_keepfiles.Register(actionReg, connector_keepfiles.Deps{Lake: st, Files: fileSvc})
+	estateSvc := estate.NewService(estate.NewBunRepository(), db, nil)
+	normalize_estate.Register(actionReg, normalize_estate.Deps{Tasks: tasks.NewBunRepository(db), Estate: estateSvc})
+	appsSvc.WithObjects(objectsAdapter{estate: estateSvc})
 
 	// Inventory --------------------------------------------------------
 	personsRepo := persons.NewBunRepository(db)
@@ -423,18 +439,18 @@ func run(log *slog.Logger) error {
 		Sink: eventsSink,
 	})
 
-	discoverDispatchChan, err := mq.Conn.Channel()
-	if err != nil {
-		return fmt.Errorf("discover dispatch channel: %w", err)
-	}
-	defer func() { _ = discoverDispatchChan.Close() }()
-
 	discoverRepo := inventory_discover.NewBunRepository(db)
 	discoverSvc := inventory_discover.NewService(inventory_discover.Deps{
 		Repo:     discoverRepo,
-		Dispatch: discoverDispatchAdapter{channel: discoverDispatchChan, exchange: settings.RabbitMQ.ConnectorCommandsExchange},
+		Dispatch: discoverDispatchAdapter{tasks: taskSvc},
 		Sink:     eventsSink,
+		// A task not taken while it was good for will not be taken.
+		TakeWithin: tasks.MaxLifetime + time.Minute,
 	})
+	// A discover run follows its connector task: taken → running, its
+	// result → completed / failed.
+	taskSvc.Watch(discoverTaskWatcher{runs: discoverSvc})
+	go inventory_discover.RunSweeper(ctx, log.With(slog.String("component", "discover/sweeper")), discoverSvc)
 
 	// access_generate engine + run action -----------------------------
 	capabilitiesRepo := capabilities.NewBunRepository(db)
@@ -458,26 +474,77 @@ func run(log *slog.Logger) error {
 	}
 	access_generate_run.Register(actionReg, access_generate_run.Deps{Engine: accessGenEngine})
 
-	// Connector registration consumer goroutine.
-	regChan, err := mq.Conn.Channel()
+	// Connector heartbeat consumer goroutine.
+	hbChan, err := mq.Conn.Channel()
 	if err != nil {
-		return fmt.Errorf("registration consumer channel: %w", err)
+		return fmt.Errorf("heartbeat consumer channel: %w", err)
 	}
-	defer func() { _ = regChan.Close() }()
+	defer func() { _ = hbChan.Close() }()
 	go func() {
-		err := connectors.RunRegistrationConsumer(ctx, log, connSvc, connectors.RegistrationConsumerConfig{
-			Channel:     regChan,
-			Exchange:    settings.RabbitMQ.ConnectorRegistrationExchange,
-			Queue:       settings.RabbitMQ.ConnectorRegistrationQueue,
-			BindingKeys: []string{"connector.*"},
+		err := connectors.RunHeartbeatConsumer(ctx, log, connSvc, connectors.HeartbeatConsumerConfig{
+			Channel:  hbChan,
+			Exchange: settings.RabbitMQ.ConnectorHeartbeatsExchange,
+			Queue:    settings.RabbitMQ.ConnectorHeartbeatsQueue,
 		})
 		if err != nil && !errors.Is(err, context.Canceled) {
-			log.Error("registration consumer terminated", slog.Any("err", err))
+			log.Error("heartbeat consumer terminated", slog.Any("err", err))
 		}
 	}()
-	log.Info("registration consumer running",
-		slog.String("exchange", settings.RabbitMQ.ConnectorRegistrationExchange),
-		slog.String("queue", settings.RabbitMQ.ConnectorRegistrationQueue),
+	log.Info("heartbeat consumer running",
+		slog.String("exchange", settings.RabbitMQ.ConnectorHeartbeatsExchange),
+		slog.String("queue", settings.RabbitMQ.ConnectorHeartbeatsQueue),
+	)
+
+	pkgChan, err := mq.Conn.Channel()
+	if err != nil {
+		return fmt.Errorf("connector packages channel: %w", err)
+	}
+	defer func() { _ = pkgChan.Close() }()
+	pkgPublisher, err := packages.NewAMQPPublisher(pkgChan, settings.RabbitMQ.ConnectorPackagesExchange)
+	if err != nil {
+		return err
+	}
+	pkgSvc, err := packages.NewService(packages.NewBunRepository(db), connRepo, pkgPublisher, connKey, nil)
+	if err != nil {
+		return fmt.Errorf("connector packages service: %w", err)
+	}
+	taskSvc.Installs(agentsAdapter{svc: connSvc}, offersAdapter{svc: pkgSvc})
+
+	// Connector results consumer goroutine.
+	resChan, err := mq.Conn.Channel()
+	if err != nil {
+		return fmt.Errorf("results consumer channel: %w", err)
+	}
+	defer func() { _ = resChan.Close() }()
+	go func() {
+		err := tasks.RunResultsConsumer(ctx, log, taskSvc, tasks.ResultsConsumerConfig{
+			Channel:  resChan,
+			Exchange: settings.RabbitMQ.ConnectorResultsExchange,
+			Queue:    settings.RabbitMQ.ConnectorResultsQueue,
+			Fetch: func(ctx context.Context, raw []byte) {
+				sent, err := pkgSvc.Answer(ctx, raw)
+				switch {
+				case errors.Is(err, packages.ErrFetchRefused):
+					log.Warn("connector fetch refused", slog.String("err", err.Error()))
+				case err != nil:
+					log.Error("connector package not sent", slog.String("err", err.Error()))
+				case sent.Parts == 0:
+					log.Warn("a connector asked for a package that is not kept",
+						slog.String("connector", sent.Connector), slog.String("sha256", sent.SHA256))
+				default:
+					log.Info("connector package sent",
+						slog.String("connector", sent.Connector), slog.String("instance", sent.Instance),
+						slog.String("sha256", sent.SHA256), slog.Int("parts", sent.Parts))
+				}
+			},
+		})
+		if err != nil && !errors.Is(err, context.Canceled) {
+			log.Error("results consumer terminated", slog.Any("err", err))
+		}
+	}()
+	log.Info("results consumer running",
+		slog.String("exchange", settings.RabbitMQ.ConnectorResultsExchange),
+		slog.String("queue", settings.RabbitMQ.ConnectorResultsQueue),
 	)
 
 	e := webserver.New(webserver.Config{
@@ -519,31 +586,6 @@ func run(log *slog.Logger) error {
 			log.Error("matcher loop terminated", slog.Any("err", err))
 		}
 	}()
-
-	// Discover subscriber — listens for connector.discover.* events
-	// and walks the matching DiscoverRun through dispatched → running
-	// → completed / failed.
-	discoverSubChan, err := mq.Conn.Channel()
-	if err != nil {
-		return fmt.Errorf("discover subscriber channel: %w", err)
-	}
-	defer func() { _ = discoverSubChan.Close() }()
-	go func() {
-		err := inventory_discover.RunSubscriber(ctx, inventory_discover.SubscriberConfig{
-			Channel:        discoverSubChan,
-			EventsExchange: settings.RabbitMQ.EventsExchange,
-			Queue:          inventory_discover.DefaultSubscriberQueue,
-			Service:        discoverSvc,
-			Log:            log.With(slog.String("component", "discover/subscriber")),
-		})
-		if err != nil && !errors.Is(err, context.Canceled) {
-			log.Error("discover subscriber terminated", slog.Any("err", err))
-		}
-	}()
-	log.Info("discover subscriber running",
-		slog.String("exchange", settings.RabbitMQ.EventsExchange),
-		slog.String("queue", inventory_discover.DefaultSubscriberQueue),
-	)
 
 	// Cartridge mtime watcher — rebuilds the in-memory pipeline
 	// catalog when any cartridge YAML changes on disk. Backplane uses
@@ -682,8 +724,13 @@ func run(log *slog.Logger) error {
 	compliance_projection.RegisterRoutes(apiV0, complianceProjectionSvc)
 	finding_explanation.RegisterRoutes(apiV0, findingExplanationSvc)
 	orchestrator.RegisterWellKnownRoutes(e, actionReg)
-	applications.RegisterRoutes(apiV0, appsSvc, matchingAdapter{svc: connSvc})
+	applications.RegisterRoutes(apiV0, appsSvc, matchingAdapter{svc: connSvc},
+		applications.NewTargets(appsSvc, targetsAdapter{svc: connSvc}))
 	connectors.RegisterRoutes(apiV0, connSvc)
+	tasks.RegisterRoutes(apiV0, taskSvc)
+	files.RegisterRoutes(apiV0, fileSvc)
+	estate.RegisterRoutes(apiV0, estateSvc, appsSvc)
+	packages.RegisterRoutes(apiV0, pkgSvc)
 	persons.RegisterRoutes(apiV0, personsSvc)
 	accounts.RegisterRoutes(apiV0, db, accounts.NewBunRepository(), accounts.NewLookupBunRepository())
 	secrets.RegisterRoutes(apiV0, db,
@@ -746,13 +793,6 @@ func run(log *slog.Logger) error {
 	return nil
 }
 
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
-}
-
 // deref returns the pointed-to string, or "" for a nil pointer.
 func deref(s *string) string {
 	if s == nil {
@@ -761,7 +801,48 @@ func deref(s *string) string {
 	return *s
 }
 
+// connectorSigningKey decodes the backplane's Ed25519 signing key from
+// its base64 seed, or generates an ephemeral one when none is configured.
+func connectorSigningKey(seedB64 string) (ed25519.PrivateKey, error) {
+	if seedB64 == "" {
+		_, key, err := ed25519.GenerateKey(rand.Reader)
+		return key, err
+	}
+	return wire.CenterKey(seedB64)
+}
+
 // -------- Cross-slice adapters --------
+
+// applicationsForTasks lets the tasks slice open an application, by its
+// id or its code, for a task.
+type applicationsForTasks struct{ svc *applications.Service }
+
+func (a applicationsForTasks) Open(ctx context.Context, ref string) (*tasks.Application, error) {
+	app, input, err := a.svc.Open(ctx, ref)
+	if errors.Is(err, applications.ErrNotFound) {
+		return nil, fmt.Errorf("%w: %s", tasks.ErrApplicationNotFound, ref)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &tasks.Application{Code: app.Code, Tags: app.RequiredConnectorTags, Input: input, Active: app.IsActive}, nil
+}
+
+// applicationsCarrying names, for connectors.send, the applications in
+// service that carry every one of the tags.
+type applicationsCarrying struct{ svc *applications.Service }
+
+func (a applicationsCarrying) Carrying(ctx context.Context, tags []string) ([]string, error) {
+	apps, err := a.svc.Carrying(ctx, tags)
+	if err != nil {
+		return nil, err
+	}
+	codes := make([]string, 0, len(apps))
+	for _, app := range apps {
+		codes = append(codes, app.Code)
+	}
+	return codes, nil
+}
 
 // matchingAdapter bridges applications → connectors.
 type matchingAdapter struct{ svc *connectors.Service }
@@ -778,6 +859,68 @@ func (m matchingAdapter) MatchingForTags(ctx context.Context, requiredTags []str
 	return out, nil
 }
 
+// targetsAdapter bridges applications → connectors: what each connector
+// an application's tags choose says its target holds.
+// agentsAdapter registers the agent of a system as a connector.
+type agentsAdapter struct{ svc *connectors.Service }
+
+func (a agentsAdapter) RegisterAgent(ctx context.Context, name string) (string, error) {
+	_, registration, err := a.svc.Register(ctx, name, nil)
+	return registration, err
+}
+
+// offersAdapter offers the packages kept whose names say the machine
+// they are for, the scanner's left out: it is no agent.
+type offersAdapter struct{ svc *packages.Service }
+
+func (a offersAdapter) AgentPackages(ctx context.Context) ([]tasks.Offer, error) {
+	kept, err := a.svc.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []tasks.Offer{}
+	for _, p := range kept {
+		d, ok := packages.Describe(p.Name)
+		if !ok || d.Product == "syft" {
+			continue
+		}
+		out = append(out, tasks.Offer{Name: p.Name, Format: d.Format, Arch: d.Arch, Version: d.Version, SHA256: p.SHA256, Size: p.Size})
+	}
+	return out, nil
+}
+
+// objectsAdapter lets a system be made of an object the estate found.
+type objectsAdapter struct{ estate *estate.Service }
+
+func (a objectsAdapter) Addresses(ctx context.Context, id string) ([]string, error) {
+	found, err := a.estate.Found(ctx, id)
+	if errors.Is(err, estate.ErrNotFound) {
+		return nil, applications.ErrNoObject
+	}
+	if err != nil {
+		return nil, err
+	}
+	return found.Addresses, nil
+}
+
+type targetsAdapter struct{ svc *connectors.Service }
+
+func (a targetsAdapter) TargetsForTags(ctx context.Context, requiredTags []string) ([]applications.ConnectorTarget, error) {
+	insts, err := a.svc.MatchingForTags(ctx, requiredTags, false)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]applications.ConnectorTarget, 0, len(insts))
+	for _, inst := range insts {
+		fields := make([]applications.TargetField, 0, len(inst.Target))
+		for _, f := range inst.Target {
+			fields = append(fields, applications.TargetField{Name: f.Name, Type: f.Type, Secret: f.Secret, Required: f.Required})
+		}
+		out = append(out, applications.ConnectorTarget{Kind: inst.Kind, LastSeenAt: inst.LastSeenAt, Fields: fields})
+	}
+	return out, nil
+}
+
 // ingestLakeAdapter implements inventory_ingest.Lake by delegating
 // to the configured platform/storage backend.
 type ingestLakeAdapter struct{ storage storage.Storage }
@@ -790,43 +933,57 @@ func (a ingestLakeAdapter) AntiJoin(ctx context.Context, datasetType string, can
 	return a.storage.AntiJoin(ctx, datasetType, candidates)
 }
 
-// discoverDispatchAdapter publishes one fire-and-forget discover
-// command directly to the connector commands exchange. The connector
-// signals progress later via its own MQ events; discover never blocks
-// for an RPC reply.
+// discoverDispatchAdapter sends a discover run as a signed task for its
+// application, in the run's story, and names the connector the
+// application's tags chose. It does not wait for the result: the task
+// and what the connector answers are kept by the tasks slice.
 type discoverDispatchAdapter struct {
-	channel  *amqp.Channel
-	exchange string
+	tasks *tasks.Service
 }
 
-func (a discoverDispatchAdapter) Dispatch(ctx context.Context, cmd inventory_discover.Command) error {
-	body, err := json.Marshal(map[string]any{
-		"correlation_id": cmd.CorrelationID,
-		"operation":      cmd.Operation,
-		"dataset_type":   cmd.DatasetType,
-		"payload":        cmd.Payload,
-		"async":          true,
+func (a discoverDispatchAdapter) Dispatch(ctx context.Context, cmd inventory_discover.Command) (string, error) {
+	target := map[string]any{}
+	for k, v := range cmd.Payload {
+		target[k] = v
+	}
+	target["dataset_type"] = cmd.DatasetType
+	raw, err := json.Marshal(target)
+	if err != nil {
+		return "", fmt.Errorf("discover/dispatch: marshal: %w", err)
+	}
+	task, err := a.tasks.Send(ctx, tasks.SendRequest{
+		Application:   cmd.ApplicationID.String(),
+		Operation:     cmd.Operation,
+		Target:        raw,
+		CorrelationID: cmd.CorrelationID,
 	})
 	if err != nil {
-		return fmt.Errorf("discover/dispatch: marshal: %w", err)
+		return "", err
 	}
-	return a.channel.PublishWithContext(ctx, a.exchange, cmd.InstanceID, false, false, amqp.Publishing{
-		ContentType:   "application/json",
-		DeliveryMode:  amqp.Persistent,
-		CorrelationId: cmd.CorrelationID,
-		Body:          body,
-	})
+	return task.Connector, nil
 }
 
-// lakeReaderAdapter implements connectors.LakeReader.
-type lakeReaderAdapter struct{ factory *storage.Factory }
+// discoverTaskWatcher tells the discover engine where a connector task
+// got. The run is found by the task's correlation id; a task that is no
+// run's is ignored there.
+type discoverTaskWatcher struct {
+	runs *inventory_discover.Service
+}
 
-func (a lakeReaderAdapter) ReadBatch(ctx context.Context, provider string, storageKey string) ([]map[string]any, error) {
-	s, err := a.factory.Get(provider)
-	if err != nil {
-		return nil, err
+func (w discoverTaskWatcher) TaskAnswered(ctx context.Context, task *tasks.Task) error {
+	switch task.Status {
+	case tasks.StatusSent:
+		return nil
+	case tasks.StatusTaken:
+		return w.runs.Advance(ctx, task.CorrelationID, inventory_discover.StatusRunning, "")
+	case wire.StatusOK:
+		return w.runs.Advance(ctx, task.CorrelationID, inventory_discover.StatusCompleted, "")
 	}
-	return s.ReadBatch(ctx, storageKey)
+	why := "the connector answered " + task.Status
+	if task.ErrorMessage != "" {
+		why += ": " + task.ErrorMessage
+	}
+	return w.runs.Advance(ctx, task.CorrelationID, inventory_discover.StatusFailed, why)
 }
 
 // personsAdapter bridges persons-repo to the employments slice.

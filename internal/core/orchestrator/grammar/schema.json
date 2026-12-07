@@ -167,7 +167,7 @@
         "event": {
           "type": "string",
           "minLength": 1,
-          "description": "Event type to wait for (routing key on aurelion.events). The HITL POST /pipelines/runs/{id}/steps/{step}/resolve endpoint resolves the same waiter manually."
+          "description": "Event type to wait for (routing key on au.events). The HITL POST /pipelines/runs/{id}/steps/{step}/resolve endpoint resolves the same waiter manually."
         },
         "match": {
           "type": "object",

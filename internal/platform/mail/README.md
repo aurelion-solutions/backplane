@@ -50,11 +50,11 @@ operator can still name a stub in config; boot fails fast with
 
 Instead of talking to a mail server it writes each message as a
 self-contained RFC 5322 `.eml` file into a local outbox directory
-(`../.mail` by default, i.e. `<monorepo>/.mail`). Open one in any mail
-client (`open <monorepo>/.mail/*.eml`) to see the rendered email, or grep
-it for the magic link / OTP. Filenames sort chronologically
-(`<UTC timestamp>-<id>.eml`). Nothing is delivered — do not use in
-production.
+(`../infra/local/.mail` by default, i.e. `<monorepo>/infra/local/.mail`).
+Open one in any mail client (`open <monorepo>/infra/local/.mail/*.eml`) to
+see the rendered email, or grep it for the magic link / OTP. Filenames
+sort chronologically (`<UTC timestamp>-<id>.eml`). Nothing is delivered —
+do not use in production.
 
 ### `smtp` — the universal real backend
 

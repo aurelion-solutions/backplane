@@ -1,7 +1,7 @@
 # rabbitmq
 
-Connection lifecycle, exchange declaration, and the basic Consumer /
-RPC client built on top of `streadway/amqp`-style API. Pure
+Connection lifecycle, exchange declaration, and the basic Consumer
+built on top of `streadway/amqp`-style API. Pure
 infrastructure — every component that publishes or consumes events
 goes through here.
 
@@ -11,7 +11,6 @@ goes through here.
 |---|---|
 | `rabbitmq.go` | `Dial(Config)` → connection, exchange declarations |
 | `consumer.go` | `Consumer` — queue bind + delivery loop with handler callback |
-| `rpc_client.go` | `RPCClient` — request/response over reply-to queues |
 
 ## Exchange declaration
 
@@ -29,7 +28,7 @@ durability is a no-op. There is no "redeclare on every boot" cost.
 ```go
 c, err := rabbitmq.NewConsumer(conn, rabbitmq.ConsumerConfig{
     Queue:        "journey.intake",
-    Exchange:     "aurelion.events",
+    Exchange:     "au.events",
     RoutingKeys:  []string{"inventory.employee.updated"},
     PrefetchCount: 32,
     Handler: func(ctx context.Context, msg amqp.Delivery) error { ... },
@@ -42,13 +41,6 @@ c, err := rabbitmq.NewConsumer(conn, rabbitmq.ConsumerConfig{
   to wire if needed.
 - The handler receives the raw delivery; envelope parsing belongs
   to the consumer-specific code (`core/events.Envelope`).
-
-## RPC client
-
-Thin request/response over `reply_to` + `correlation_id`. Used by
-connectors that want a synchronous answer from the backplane (or
-vice versa). Not the right tool when the answer is large or slow —
-prefer a regular publish-and-consume there.
 
 ## What this package does NOT do
 

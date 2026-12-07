@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Command ingester is the lake-stream worker. It consumes
-// aurelion.ingest one message per record, windows incoming records
+// au.ingest one message per record, windows incoming records
 // per (source, dataset_type, correlation_id), runs the DuckDB
 // anti-join against the current lake state, and writes only
 // new/changed records into the lake — then emits
@@ -23,8 +23,8 @@
 //     without it.
 //
 // Optional env (defaults shown):
-//   - AURELION_SECRET_PROVIDER (file) — secret backend selector
-//   - AURELION_SECRETS_FILE (.secrets.json) — file-backend path
+//   - AURELION_SECRET_PROVIDER — secret backend selector, required
+//   - AURELION_SECRETS_FILE — file-backend path, required for the file backend
 package main
 
 import (
@@ -43,6 +43,8 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/core/postgres"
 	"github.com/aurelion-solutions/backplane/internal/core/rabbitmq"
 	"github.com/aurelion-solutions/backplane/internal/engines/inventory_ingest"
+	"github.com/aurelion-solutions/backplane/internal/integrations/connectors"
+	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/files"
 	"github.com/aurelion-solutions/backplane/internal/platform/secretmanagers"
 	"github.com/aurelion-solutions/backplane/internal/platform/siem"
 	"github.com/aurelion-solutions/backplane/internal/platform/storage"
@@ -67,7 +69,7 @@ func main() {
 func printBanner() {
 	fmt.Println("ingester — lake-stream worker")
 	fmt.Println()
-	fmt.Println("  Consumes aurelion.ingest (one record per message),")
+	fmt.Println("  Consumes au.ingest (one record per message),")
 	fmt.Println("  windows them per (source, dataset_type, correlation_id),")
 	fmt.Println("  hashes + DuckDB anti-joins + writes only changed records.")
 	fmt.Println()
@@ -84,17 +86,7 @@ func run(log *slog.Logger) error {
 	}
 	log = log.With(slog.String("instance_id", instanceID))
 
-	providerName := envOr("AURELION_SECRET_PROVIDER", "file")
-	secretsFile := envOr("AURELION_SECRETS_FILE", ".secrets.json")
-
-	sf := secretmanagers.NewFactory()
-	secretmanagers.RegisterFile(sf, secretsFile)
-	secretmanagers.RegisterVault(sf)
-	secretmanagers.RegisterOpenBao(sf)
-	secretmanagers.RegisterAkeyless(sf)
-	secretmanagers.RegisterConjur(sf)
-
-	sm, err := sf.Get(providerName)
+	sm, err := secretmanagers.FromEnv()
 	if err != nil {
 		return err
 	}
@@ -169,6 +161,11 @@ func run(log *slog.Logger) error {
 			Queue:    ingest_mq.DefaultQueue,
 			Service:  ingestSvc,
 			Log:      log.With(slog.String("component", "ingest_mq")),
+			// What agents say of their files is taken only signed with
+			// the key each is registered with.
+			Signed: map[string]ingest_mq.Opener{
+				files.DatasetType: files.NewService(nil, connectors.NewBunRepository(db), nil),
+			},
 		})
 	}()
 
@@ -185,19 +182,15 @@ func run(log *slog.Logger) error {
 	drainCtx, cancelDrain := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancelDrain()
 	select {
-	case <-consumerErr:
+	case err := <-consumerErr:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			return err
+		}
 		log.Info("ingester stopped cleanly")
 	case <-drainCtx.Done():
 		log.Warn("ingester drain timeout — exiting (in-flight records may redeliver)")
 	}
 	return nil
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }
 
 // ingestLakeAdapter implements inventory_ingest.Lake.

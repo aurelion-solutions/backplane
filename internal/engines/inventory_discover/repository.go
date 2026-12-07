@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
@@ -17,9 +18,16 @@ import (
 type Repository interface {
 	Insert(ctx context.Context, r *DiscoverRun) error
 	Update(ctx context.Context, r *DiscoverRun) error
+	// SetConnector records the connector a run's task went to, and
+	// nothing else: the run may have moved on meanwhile.
+	SetConnector(ctx context.Context, id uuid.UUID, connector string) error
 	GetByID(ctx context.Context, id uuid.UUID) (*DiscoverRun, error)
 	GetByCorrelationID(ctx context.Context, correlationID string) (*DiscoverRun, error)
 	List(ctx context.Context, limit, offset int) ([]*DiscoverRun, int, error)
+	// TimeOut marks every run in status started before the given
+	// moment as timed out at now, with why, and returns the runs it
+	// marked. A run is returned to one caller only.
+	TimeOut(ctx context.Context, status RunStatus, before, now time.Time, why string) ([]*DiscoverRun, error)
 }
 
 // BunRepository is the Postgres-backed implementation.
@@ -42,6 +50,16 @@ func (r *BunRepository) Update(ctx context.Context, run *DiscoverRun) error {
 		Model(run).
 		Column("status", "error", "received_count", "written_count", "completed_at").
 		Where("id = ?", run.ID).
+		Exec(ctx)
+	return err
+}
+
+// SetConnector writes the run's connector_instance_id alone.
+func (r *BunRepository) SetConnector(ctx context.Context, id uuid.UUID, connector string) error {
+	_, err := r.db.NewUpdate().
+		Model((*DiscoverRun)(nil)).
+		Set("connector_instance_id = ?", connector).
+		Where("id = ?", id).
 		Exec(ctx)
 	return err
 }
@@ -90,4 +108,22 @@ func (r *BunRepository) List(ctx context.Context, limit, offset int) ([]*Discove
 		return nil, 0, err
 	}
 	return out, total, nil
+}
+
+// TimeOut marks the runs in status started before the given moment.
+func (r *BunRepository) TimeOut(ctx context.Context, status RunStatus, before, now time.Time, why string) ([]*DiscoverRun, error) {
+	out := []*DiscoverRun{}
+	_, err := r.db.NewUpdate().
+		Model(&out).
+		Set("status = ?", StatusTimedOut).
+		Set("error = ?", why).
+		Set("completed_at = ?", now).
+		Where("status = ?", status).
+		Where("started_at < ?", before).
+		Returning("*").
+		Exec(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
