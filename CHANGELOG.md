@@ -9,6 +9,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /.well-known/oauth-protected-resource` (RFC 9728): the backplane's address and the issuer its tokens come from (`oauth.issuer`); a 401's `WWW-Authenticate` carries `resource_metadata` pointing at it.
 - `cmd/admin`: `admin user set <username>` gives a user of the platform tenant the password read from standard input, creating the user when absent and making it active.
 - `auth_oauth.Verifier` and `RequireToken`: check a token pdp issued against its public keys (`oauth.jwks_url`, fetched in the background) and the scope a request needs.
 - `Dockerfile`: one image with every program of `cmd/`; the container's command picks the program (`/app/backplane` by default). Built with cgo for DuckDB, on `distroless/cc-debian13`.
