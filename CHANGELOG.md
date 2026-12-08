@@ -10,6 +10,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `Dockerfile`: one image with every program of `cmd/`; the container's command picks the program (`/app/backplane` by default). Built with cgo for DuckDB, on `distroless/cc-debian13`.
+- The `openbao` secret provider: secrets in an OpenBao KV version 2 engine, a secret a key under `<mount>/<path>/`, logged in by the pod's Kubernetes service account or with a token from a file; a token turned down as expired is had again once and the request repeated. Configured by `AURELION_OPENBAO_*` (`internal/platform/secretmanagers/README.md`). An application's secrets (`applications/<id>`) can now be kept where a cluster can write them.
 - CI: every push is checked (`gofmt -s`, `go vet`); a push to `main` or a `v*` tag publishes the image to `ghcr.io/aurelion-solutions/backplane` for `linux/amd64` and `linux/arm64`, each built on a runner of its own architecture.
 - `POST /api/v0/connector-tasks/install`: installs the agent on an application's machine — registers it anew as `agent.<code>` and sends the application's connector an `install` task with the registration and every agent package kept. `409` when no agent package is kept.
 - Connector packages say the machine they are for: `format`, `arch` and `version`, read from the file's name (`packages.Describe`).

@@ -35,11 +35,41 @@ or write secrets ask for `FullManager`; trying to write through a
 |---|---|---|
 | `file` | `file.go` | wired — JSON file, dev-only |
 | `vault` | `vault.go` | stub |
-| `openbao` | `openbao.go` | stub |
+| `openbao` | `openbao.go` | wired — KV version 2 engine; Kubernetes or token auth (see below) |
 | `akeyless` | `akeyless.go` | stub |
 | `conjur` | `conjur.go` | stub |
 
 Stubs embed `Stub{}` — every method returns `ErrNotImplemented`.
+
+### OpenBao
+
+Each key is a secret of its own in a KV version 2 engine, at
+`<mount>/<path>/<key>` — `applications/<id>` is
+`secret/backplane/applications/<id>` with the mount `secret` and the path
+`backplane`. `Set` writes `{"value": "<string>"}` and `Get` gives that string
+back; a secret put by hand with fields of its own (a settings section such as
+`postgres`, put with `bao kv put secret/backplane/postgres @postgres.json`) is
+given back as its fields in one JSON object, the way `file` gives back a nested
+object. `Delete` forgets every version.
+
+It is configured from the environment; every variable but the last is required:
+
+| variable | value |
+|---|---|
+| `AURELION_OPENBAO_ADDR` | OpenBao's address, such as `https://openbao.aurelion:8200` |
+| `AURELION_OPENBAO_MOUNT` | the KV version 2 engine's mount, such as `secret` |
+| `AURELION_OPENBAO_PATH` | the folder every key is under, such as `backplane` |
+| `AURELION_OPENBAO_AUTH` | `kubernetes` (the pod's service-account token) or `token` (a token from a file) |
+| `AURELION_OPENBAO_ROLE`, `AURELION_OPENBAO_AUTH_MOUNT` | with `kubernetes`: the auth method's role and mount |
+| `AURELION_OPENBAO_TOKEN_FILE` | with `token`: the file the token is in |
+| `AURELION_OPENBAO_SA_TOKEN_FILE` | with `kubernetes`, optional: the service-account token, when not at the pod's default path |
+
+TLS comes from the client's own variables (`BAO_CACERT`, `BAO_CAPATH`,
+`BAO_SKIP_VERIFY`). The token is had at start, so a store that cannot be
+reached or turns the token down stops the binary at once; when a request is
+turned down later because the token expired, it is had again once and the
+request repeated. The token's policy needs `create`, `read`, `update` on
+`<mount>/data/<path>/*` and `delete` on `<mount>/metadata/<path>/*`.
 
 ## Factory
 

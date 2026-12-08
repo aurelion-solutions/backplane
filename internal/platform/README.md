@@ -6,7 +6,7 @@ that has a contract (`interface.go`), a name → constructor registry
 
 | Package | Role |
 |---|---|
-| [`secretmanagers`](secretmanagers/) | Secret store — `Manager` / `Mutator` / `FullManager`. File backend wired; Vault / OpenBao / Akeyless / Conjur are stubs. |
+| [`secretmanagers`](secretmanagers/) | Secret store — `Manager` / `Mutator` / `FullManager`. File and OpenBao backends wired; Vault / Akeyless / Conjur are stubs. |
 | [`siem`](siem/) | Audit / business-event log sink — `Sink` (write) and `Reader` (read-back). File / MQ / Stdout / Multi wired; ELK / Loki / Splunk / Fluentd / QRadar / Seq / Rsyslog / Nagios / Zabbix are stubs. |
 | [`storage`](storage/) | Data-lake batch storage — `Storage` (write / read / delete / anti-join). File wired; S3 / Iceberg are stubs. |
 | [`llm`](llm/) | Streaming chat-completion provider — `Provider`. All backends (Anthropic / OpenAI / llama.cpp) are stubs today. |

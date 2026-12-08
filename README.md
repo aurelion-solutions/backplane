@@ -58,7 +58,7 @@ internal/
 ├── platform/                     switchable backends
 │   ├── llm/                      Stream provider, protocol-keyed
 │   │                               (openai-compatible / anthropic / gemini)
-│   ├── secretmanagers/           Manager implementations (file + 4 stubs)
+│   ├── secretmanagers/           Manager implementations (file, openbao + 3 stubs)
 │   ├── siem/                     audit-log Sinks (file, mq, stdout + stubs)
 │   └── storage/                  data-lake batch providers (file + 2 stubs)
 ├── transports/                   non-HTTP entry points
