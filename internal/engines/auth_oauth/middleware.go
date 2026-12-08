@@ -62,9 +62,10 @@ func grants(scope, need string) bool {
 }
 
 // refuse answers in the backplane's error shape, with the RFC 6750
-// challenge a client reads to know it must (re)authenticate.
+// challenge a client reads to know it must (re)authenticate and, after
+// RFC 9728, where to learn the issuer to do it at.
 func refuse(c echo.Context, status int, detail, code string) error {
-	challenge := `Bearer realm="backplane"`
+	challenge := `Bearer realm="backplane", resource_metadata="` + origin(c) + ResourceMetadataPath + `"`
 	if code != "" {
 		challenge += `, error="` + code + `"`
 	}

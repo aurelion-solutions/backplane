@@ -694,6 +694,7 @@ func run(log *slog.Logger) error {
 		return fmt.Errorf("token verifier: %w", err)
 	}
 	apiV0 := e.Group("/api/v0", auth_oauth.RequireToken(tokens))
+	auth_oauth.RegisterResourceMetadata(e, settings.OAuth.Issuer)
 	cartridges.RegisterRoutes(apiV0, cartridgesProvider)
 	tunables.RegisterRoutes(apiV0, tunablesSvc)
 	// Glyph auth admin read surfaces (management plane). Secret-stripping

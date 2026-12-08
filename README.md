@@ -171,8 +171,11 @@ Every `/api/v0` call carries a bearer token issued by pdp
 public keys (`oauth.jwks_url`) and the issuer (`oauth.issuer`): GET and
 HEAD need the scope `backplane:read`, everything else
 `backplane:write`, which includes read. No token or a bad one is 401, a
-missing scope 403. `/healthz` and `/.well-known/pipeline-schema.json`
-are open.
+missing scope 403. `/healthz`, `/.well-known/pipeline-schema.json` and
+`/.well-known/oauth-protected-resource` are open. The last one names the
+issuer to sign in at (RFC 9728), and every 401 points at it in
+`WWW-Authenticate` (`resource_metadata`), so a client given only the
+backplane's address finds where to get a token.
 
 | Area | Representative paths |
 |---|---|
