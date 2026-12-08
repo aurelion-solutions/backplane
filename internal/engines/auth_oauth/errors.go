@@ -23,8 +23,8 @@ var (
 	// ErrInvalidToken — signature, expiry, or issuer check failed.
 	ErrInvalidToken = errors.New("auth_oauth: invalid token")
 
-	// ErrInvalidRedirectURI — the redirect_uri does not exactly match one
-	// registered for the client. Fatal at /authorize: the server must NOT
+	// ErrInvalidRedirectURI — the redirect_uri matches none registered for
+	// the client. Fatal at /authorize: the server must NOT
 	// redirect to an unregistered URI, so this is shown, never forwarded.
 	ErrInvalidRedirectURI = errors.New("auth_oauth: invalid redirect_uri")
 	// ErrUnsupportedResponseType — response_type other than "code".

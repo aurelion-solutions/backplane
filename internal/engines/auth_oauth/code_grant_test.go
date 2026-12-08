@@ -213,6 +213,33 @@ func TestAuthorizeRejectsUnregisteredRedirect(t *testing.T) {
 	}
 }
 
+func TestRedirectOnLoopbackTakesAnyPort(t *testing.T) {
+	registered := []string{"http://127.0.0.1/callback", "http://[::1]/callback"}
+	for _, uri := range []string{
+		"http://127.0.0.1:53682/callback",
+		"http://[::1]:8080/callback",
+	} {
+		if !redirectRegistered(registered, uri) {
+			t.Errorf("%s refused, want accepted", uri)
+		}
+	}
+	for _, uri := range []string{
+		"http://127.0.0.1:53682/other",        // another path
+		"http://127.0.0.1:53682/callback?x=1", // a query added
+		"https://127.0.0.1:53682/callback",    // another scheme
+		"http://localhost:53682/callback",     // a name, not the address
+		"http://127.0.0.1.evil.example:80/callback",
+		"http://user@127.0.0.1:53682/callback",
+	} {
+		if redirectRegistered(registered, uri) {
+			t.Errorf("%s accepted, want refused", uri)
+		}
+	}
+	if redirectRegistered([]string{"https://app.example/cb"}, "https://app.example:8443/cb") {
+		t.Error("a port added to a non-loopback redirect was accepted")
+	}
+}
+
 func TestAuthorizeRequiresPKCE(t *testing.T) {
 	tenant := uuid.New()
 	svc := authCodeService(t, tenant, newMemCodeStore())

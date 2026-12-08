@@ -11,6 +11,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"net/url"
 	"strings"
 	"time"
 
@@ -176,19 +177,42 @@ func (s *Service) mintIDToken(now time.Time, stored *StoredCode, clientID string
 	return s.signer.Sign(tok)
 }
 
-// redirectRegistered reports whether uri exactly matches one of the
-// client's registered redirect URIs. Exact string match only — no prefix,
-// no wildcard (OAuth 2.1 §1.5).
+// redirectRegistered reports whether uri matches one of the client's
+// registered redirect URIs: exactly, with no prefix and no wildcard
+// (OAuth 2.1 §1.5). The one allowance is a loopback IP address: a program
+// on the person's machine listens on whatever port is free, so for a
+// registered http://127.0.0.1/... or http://[::1]/... any port matches as
+// long as everything else is the same (RFC 8252 §7.3).
 func redirectRegistered(registered []string, uri string) bool {
 	if uri == "" {
 		return false
 	}
 	for _, r := range registered {
-		if r == uri {
+		if r == uri || loopbackMatch(r, uri) {
 			return true
 		}
 	}
 	return false
+}
+
+// loopbackMatch reports whether uri is the registered loopback redirect
+// with a port added. The registered one must name no port of its own.
+func loopbackMatch(registered, uri string) bool {
+	r, err := url.Parse(registered)
+	if err != nil || r.Scheme != "http" || r.Port() != "" || !isLoopbackIP(r.Hostname()) {
+		return false
+	}
+	u, err := url.Parse(uri)
+	if err != nil || u.Port() == "" {
+		return false
+	}
+	return u.Scheme == r.Scheme && u.Hostname() == r.Hostname() &&
+		u.EscapedPath() == r.EscapedPath() && u.RawQuery == r.RawQuery &&
+		u.User == nil && u.Fragment == ""
+}
+
+func isLoopbackIP(host string) bool {
+	return host == "127.0.0.1" || host == "::1"
 }
 
 // verifyPKCE checks that BASE64URL(SHA256(verifier)) equals the stored
