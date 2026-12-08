@@ -3,38 +3,43 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Command pdp is the Policy Decision Point — the request/response
-// process for any short-lived, low-latency identity-related
-// evaluation. Today: skeleton. The real evaluation surface lands when
-// the cedar mechanism handler (engines/policy_assessment/mechanisms/
-// cedar) is wired in.
+// process for short-lived, low-latency identity decisions: who the
+// caller is (AuthN, ~5 s p99) and what the caller may do (AuthZ,
+// ~10 ms p99). It is kept apart from cmd/backplane so administrative
+// and batch load never stalls the hot path; batch / scan mechanisms
+// live in cmd/worker.
 //
-// The PDP is the SLO-isolated home for AuthZ (~10 ms p99) and the
-// secondary home for AuthN (~5 s p99). It is *not* the home for batch
-// / scan mechanisms — those live in cmd/worker.
+// On boot pdp:
+//  1. Loads config through the secret manager, as every binary does
+//     (internal/platform/secretmanagers). Refuses to start without
+//     AURELION_PDP_INSTANCE_ID.
+//  2. Connects to Postgres (clients, sessions, factors, codes) and
+//     RabbitMQ (the events it emits).
+//  3. Loads the policies from the cartridges into the policy store,
+//     prepares them with the cedar handler, and reloads them whenever
+//     the cartridges change.
+//  4. Serves HTTP on :8100.
 //
-// On boot the skeleton:
-//  1. Loads config via the same secret-manager plumbing as the other
-//     binaries (AURELION_SECRET_PROVIDER, AURELION_SECRETS_FILE).
-//     Refuses to start without AURELION_PDP_INSTANCE_ID.
-//  2. Connects to Postgres and RabbitMQ (so the future cedar handler
-//     can load snapshots and subscribe to invalidations without
-//     re-wiring).
-//  3. Resolves the cartridges provider so future mechanism handlers
-//     can load policies the same way every other consumer does.
-//  4. Serves HTTP on :8100 — only /healthz today.
+// HTTP surface:
+//   - GET /healthz — instance, cartridges root, policies per mechanism.
+//   - POST /access/v1/evaluation — AuthZen 1.0 access evaluation:
+//     cedar policies, deny wins, obligations unioned.
+//   - Sign-in: /login (password, magic link, passkey, second factor),
+//     /logout, /session, /mfa/*, /account/*; the browser session is
+//     a cookie.
+//   - OAuth 2.1 / OIDC: /authorize, /token (client_credentials,
+//     authorization_code with PKCE), /introspect, /jwks.json and the
+//     discovery documents.
 //
-// HTTP surface (will grow):
-//   - GET /healthz — instance metadata + cartridges root.
-//   - POST /access/v1/evaluation — AuthZen evaluation (not yet
-//     wired; will land with the cedar handler).
+// Keys come from the settings: oauth.signing_key_pem signs tokens,
+// mfa.encryption_key_b64 seals second factors. Without them pdp makes
+// ephemeral keys and warns: tokens and enrolled factors then do not
+// survive a restart.
 //
-// Required env:
-//   - AURELION_PDP_INSTANCE_ID — unique per replica.
-//
-// Optional env (defaults shown):
-//   - AURELION_PDP_HTTP_ADDR (:8100) — HTTP bind address.
-//   - AURELION_SECRET_PROVIDER, required
-//   - AURELION_SECRETS_FILE, required for the file provider
+// Env:
+//   - AURELION_PDP_INSTANCE_ID (required) — unique per replica.
+//   - AURELION_PDP_HTTP_ADDR (default :8100) — HTTP bind address.
+//   - the secret manager's own, as for cmd/backplane.
 package main
 
 import (
@@ -108,10 +113,9 @@ func main() {
 }
 
 func printBanner() {
-	fmt.Println("pdp — Policy Decision Point (skeleton)")
+	fmt.Println("pdp — Policy Decision Point")
 	fmt.Println()
-	fmt.Println("  The AuthZ / AuthN host process. Mechanism handlers")
-	fmt.Println("  (cedar, future llm-driven mechanisms) wire in here.")
+	fmt.Println("  Sign-in, the OAuth server and AuthZen access decisions.")
 	fmt.Println()
 	fmt.Println("  Required: AURELION_PDP_INSTANCE_ID")
 	fmt.Println()

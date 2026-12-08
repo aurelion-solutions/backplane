@@ -21,7 +21,7 @@ import (
 //
 // Resolution priority:
 //  1. AURELION_OAUTH_ISSUER env var (issuer only)
-//  2. secret "oauth" → JSON {"issuer","access_token_ttl_seconds",
+//  2. secret "oauth" → JSON {"issuer","jwks_url","access_token_ttl_seconds",
 //     "signing_key_pem","signing_key_id"}
 //  3. DefaultOAuth()
 //
@@ -46,6 +46,9 @@ type OAuth struct {
 	// their own — so it lives in deployment config, not in the platform.
 	// Defaults to the reference product for local dev.
 	DisplayName string `json:"display_name"`
+	// JWKSURL is where the backplane fetches pdp's public keys to check
+	// the bearer tokens on /api/v0: pdp's own address, not the issuer's.
+	JWKSURL string `json:"jwks_url"`
 }
 
 // DefaultOAuth points the issuer at Glyph's dev origin (the IdP's public
@@ -58,6 +61,7 @@ func DefaultOAuth() OAuth {
 		SigningKeyID:       "glyph-dev",
 		LoginURL:           "http://localhost:3004/login",
 		DisplayName:        "Aurelion Glyph",
+		JWKSURL:            "http://localhost:8100/jwks.json",
 	}
 }
 

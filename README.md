@@ -24,6 +24,7 @@ cmd/
 ├── pdp/                          policy decision point (AuthN / AuthZ)
 ├── inference-gateway/            single network entry point for LLM inference
 ├── migrate/                      bun migration runner
+├── admin/                        operator tool (first administrator)
 ├── log-siem-transmitter/         logs topic → SIEM bridge
 └── log-dev-projector/            in-memory log viewer (dev only)
 internal/
@@ -164,6 +165,14 @@ make migrate-status   # print applied / pending sets
 Mounted at `/api/v0` from the composition root. The table groups the
 surface by area; per-entity fields and filters live in the docs
 reference, not here.
+
+Every `/api/v0` call carries a bearer token issued by pdp
+(`Authorization: Bearer …`). The backplane checks it against pdp's
+public keys (`oauth.jwks_url`) and the issuer (`oauth.issuer`): GET and
+HEAD need the scope `backplane:read`, everything else
+`backplane:write`, which includes read. No token or a bad one is 401, a
+missing scope 403. `/healthz` and `/.well-known/pipeline-schema.json`
+are open.
 
 | Area | Representative paths |
 |---|---|

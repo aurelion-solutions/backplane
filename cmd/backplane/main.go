@@ -53,6 +53,7 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/core/webserver"
 	"github.com/aurelion-solutions/backplane/internal/engines/access_generate"
 	access_generate_run "github.com/aurelion-solutions/backplane/internal/engines/access_generate/actions/run"
+	"github.com/aurelion-solutions/backplane/internal/engines/auth_oauth"
 	"github.com/aurelion-solutions/backplane/internal/engines/auth_session"
 	"github.com/aurelion-solutions/backplane/internal/engines/compliance_projection"
 	"github.com/aurelion-solutions/backplane/internal/engines/finding_explanation"
@@ -686,7 +687,13 @@ func run(log *slog.Logger) error {
 		}
 	}()
 
-	apiV0 := e.Group("/api/v0")
+	// Every /api/v0 call carries a bearer token pdp issued: backplane:read
+	// to read, backplane:write to change anything.
+	tokens, err := auth_oauth.NewRemoteVerifier(ctx, settings.OAuth.JWKSURL, settings.OAuth.Issuer, 5*time.Minute)
+	if err != nil {
+		return fmt.Errorf("token verifier: %w", err)
+	}
+	apiV0 := e.Group("/api/v0", auth_oauth.RequireToken(tokens))
 	cartridges.RegisterRoutes(apiV0, cartridgesProvider)
 	tunables.RegisterRoutes(apiV0, tunablesSvc)
 	// Glyph auth admin read surfaces (management plane). Secret-stripping

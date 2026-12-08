@@ -9,6 +9,8 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `cmd/admin`: `admin user set <username>` gives a user of the platform tenant the password read from standard input, creating the user when absent and making it active.
+- `auth_oauth.Verifier` and `RequireToken`: check a token pdp issued against its public keys (`oauth.jwks_url`, fetched in the background) and the scope a request needs.
 - `Dockerfile`: one image with every program of `cmd/`; the container's command picks the program (`/app/backplane` by default). Built with cgo for DuckDB, on `distroless/cc-debian13`.
 - The `openbao` secret provider: secrets in an OpenBao KV version 2 engine, a secret a key under `<mount>/<path>/`, logged in by the pod's Kubernetes service account or with a token from a file; a token turned down as expired is had again once and the request repeated. Configured by `AURELION_OPENBAO_*` (`internal/platform/secretmanagers/README.md`). An application's secrets (`applications/<id>`) can now be kept where a cluster can write them.
 - CI: every push is checked (`gofmt -s`, `go vet`); a push to `main` or a `v*` tag publishes the image to `ghcr.io/aurelion-solutions/backplane` for `linux/amd64` and `linux/arm64`, each built on a runner of its own architecture.
@@ -91,6 +93,8 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking — `/api/v0` needs a token.** Every call carries a bearer token from pdp: `backplane:read` for GET and HEAD, `backplane:write` for the rest. Without one the answer is 401, without the scope 403. `/healthz` and `/.well-known/pipeline-schema.json` stay open. New setting `oauth.jwks_url` (default `http://localhost:8100/jwks.json`).
+- `cmd/pdp`: the package doc, start banner and README describe what pdp serves — AuthZen with cedar, sign-in, the OAuth server — and the keys it takes from the settings.
 - **Breaking — no default secret store.** Every binary refuses to start without `AURELION_SECRET_PROVIDER`, and the `file` provider without `AURELION_SECRETS_FILE`; nothing falls back to `file` and `.secrets.json`. The binaries open the store through `secretmanagers.FromEnv`.
 - `cmd/ingester`: a consumer error that arrives while draining is returned, not dropped.
 - **Breaking — a connector's tags are the admin's.** They say what the connector may be sent, so they are given with its registration (`tags` on `POST /api/v0/connector-instances`; registering again without them keeps them) and changed with `PATCH /api/v0/connector-instances/:instance_id` `{"tags": [...]}`, which keeps the registration. The tags a heartbeat carries are not read. Tags are trimmed and kept once, at most 32 of 64 characters each.

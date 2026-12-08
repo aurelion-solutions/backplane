@@ -25,11 +25,11 @@ decisions, plus future LLM / scoring mechanisms for AuthN flows
   grants for cedar entity enrichment; signal sources for risk_scoring;
   baselines for behavioral) — TBD; current Cedar handler reads
   `Facts.Entities` supplied by the caller.
-- Serves transport endpoints — currently AuthZen 1.0 (`POST
-  /access/v1/evaluation`), later SAML / OIDC / Passkey / Federation —
-  that translate request envelopes into `policy_assessment.Request`
-  (with typed `Facts`), dispatch through the engine, and aggregate
-  per-policy `Output`s into the transport's response shape.
+- Serves AuthZen 1.0 (`POST /access/v1/evaluation`): translates the
+  request envelope into `policy_assessment.Request` (with typed
+  `Facts`), dispatches through the engine, and aggregates per-policy
+  `Output`s into the AuthZen response.
+- Hosts sign-in and the OAuth server (below).
 
 ### Transport vs internal terminology
 
@@ -48,16 +48,29 @@ the same translation in their own `buildFacts`.
   scan-budget mechanisms (`sod`, batch `risk_scoring`, etc.).
 - **Not a queue consumer for orchestrated work.** Pipeline runs live
   in `cmd/worker`. PDP is request/response only.
-- **Not a persistence layer.** PDP touches PG on boot and periodic
-  snapshot refresh; the hot path never opens a database connection.
+- **Not a persistence layer.** The AuthZ path never opens a database
+  connection; sign-in and the OAuth server read and write their own
+  rows (clients, sessions, factors, authorization codes) through the
+  inventory repositories.
 
 ## Current state
 
-**Active.** Cedar handler is wired; AuthZen 1.0 transport
-(`POST /access/v1/evaluation`) is live; tag-based pre-filter is in
-place; `GET /healthz` reports `policies_total`, `policies_per_mech`,
-and `handlers`. SAML / OIDC / Passkey / Federation transports are
-not implemented.
+- **AuthZ.** Cedar handler wired; AuthZen 1.0 (`POST
+  /access/v1/evaluation`) with the tag-based pre-filter, deny-wins
+  aggregation and obligation union. `GET /healthz` reports
+  `policies_total`, `policies_per_mech` and `handlers`.
+- **Sign-in.** `/login` with password, magic link, passkey and a TOTP
+  second factor; `/logout`, `/session`, `/mfa/*`, `/account/*`. The
+  browser session is a cookie (`auth_session`).
+- **OAuth 2.1 / OIDC** (`auth_oauth`). `/authorize`, `/token`
+  (`client_credentials`, `authorization_code` with PKCE),
+  `/introspect`, `/jwks.json`, discovery. Clients come from config as
+  code (cartridge `clients/*.yaml`, synced by `core/oauth_clients`).
+- **Keys.** `oauth.signing_key_pem` / `signing_key_id` sign tokens;
+  `mfa.encryption_key_b64` seals second factors. Without them pdp
+  makes ephemeral keys and logs a warning: tokens and enrolled
+  factors then do not survive a restart.
+- SAML and federation are not implemented.
 
 ## Required env
 
@@ -65,8 +78,7 @@ not implemented.
 |---|---|---|---|
 | `AURELION_PDP_INSTANCE_ID` | yes | — | unique per replica; surfaced in logs |
 | `AURELION_PDP_HTTP_ADDR` | no | `:8100` | HTTP bind |
-| `AURELION_SECRET_PROVIDER` | yes | — | secret backend selector |
-| `AURELION_SECRETS_FILE` | for `file` | — | file-backend path |
+| secret manager | yes | — | as for `cmd/backplane`: see `internal/platform/secretmanagers` |
 
 ## Why a separate process
 

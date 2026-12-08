@@ -134,40 +134,7 @@ func (s *Service) IssueClientCredentials(ctx context.Context, req ClientCredenti
 // Validate verifies a token's signature, expiry, and issuer, returning
 // its claims. Any failure collapses to ErrInvalidToken.
 func (s *Service) Validate(_ context.Context, raw string) (*Claims, error) {
-	tok, err := jwt.Parse([]byte(raw),
-		jwt.WithKeySet(s.signer.PublicSet()),
-		jwt.WithValidate(true),
-	)
-	if err != nil {
-		return nil, ErrInvalidToken
-	}
-	iss, _ := tok.Issuer()
-	if iss != s.issuer {
-		return nil, ErrInvalidToken
-	}
-
-	sub, _ := tok.Subject()
-	aud, _ := tok.Audience()
-	exp, _ := tok.Expiration()
-	iat, _ := tok.IssuedAt()
-
-	var scope, tenant, clientID, jti string
-	_ = tok.Get("scope", &scope)
-	_ = tok.Get("tenant", &tenant)
-	_ = tok.Get("client_id", &clientID)
-	_ = tok.Get("jti", &jti)
-
-	return &Claims{
-		Issuer:    iss,
-		Subject:   sub,
-		Audience:  aud,
-		Scope:     scope,
-		TenantID:  tenant,
-		ClientID:  clientID,
-		JwtID:     jti,
-		IssuedAt:  iat,
-		ExpiresAt: exp,
-	}, nil
+	return verifyToken(s.signer.PublicSet(), s.issuer, raw)
 }
 
 // verifySecret hashes provided with SHA-256 and constant-time compares
