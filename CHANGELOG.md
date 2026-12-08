@@ -93,6 +93,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `auth_oauth`: a redirect URI registered on a loopback address (`http://127.0.0.1/...`, `http://[::1]/...`) matches with any port, everything else unchanged (RFC 8252 §7.3), so a program on the person's machine can sign in through the browser.
 - **Breaking — `/api/v0` needs a token.** Every call carries a bearer token from pdp: `backplane:read` for GET and HEAD, `backplane:write` for the rest. Without one the answer is 401, without the scope 403. `/healthz` and `/.well-known/pipeline-schema.json` stay open. New setting `oauth.jwks_url` (default `http://localhost:8100/jwks.json`).
 - `cmd/pdp`: the package doc, start banner and README describe what pdp serves — AuthZen with cedar, sign-in, the OAuth server — and the keys it takes from the settings.
 - **Breaking — no default secret store.** Every binary refuses to start without `AURELION_SECRET_PROVIDER`, and the `file` provider without `AURELION_SECRETS_FILE`; nothing falls back to `file` and `.secrets.json`. The binaries open the store through `secretmanagers.FromEnv`.
