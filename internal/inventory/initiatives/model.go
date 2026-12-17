@@ -33,10 +33,12 @@ import (
 type Initiative struct {
 	bun.BaseModel `bun:"table:initiatives,alias:init"`
 
-	ID            uuid.UUID      `bun:"id,pk,type:uuid"                  json:"id"`
-	PrincipalID   uuid.UUID      `bun:"principal_id,notnull"             json:"principal_id"`
-	ApplicationID uuid.UUID      `bun:"application_id,notnull"           json:"application_id"`
-	CapabilityID  *uuid.UUID     `bun:"capability_id"                    json:"capability_id,omitempty"`
+	ID            uuid.UUID  `bun:"id,pk,type:uuid"                  json:"id"`
+	PrincipalID   uuid.UUID  `bun:"principal_id,notnull"             json:"principal_id"`
+	ApplicationID uuid.UUID  `bun:"application_id,notnull"           json:"application_id"`
+	CapabilityID  *uuid.UUID `bun:"capability_id"                    json:"capability_id,omitempty"`
+	// State is what the account is to be while the initiative stands.
+	State         string         `bun:"state,notnull"                    json:"state"`
 	Kind          string         `bun:"kind,notnull"                     json:"kind"`
 	Justification map[string]any `bun:"justification,type:jsonb,notnull" json:"justification"`
 	Actor         string         `bun:"actor,notnull"                    json:"actor"`
@@ -67,6 +69,13 @@ func (i *Initiative) IsActiveAt(t time.Time) bool {
 // IsActive is the IsActiveAt(time.Now()) shortcut.
 func (i *Initiative) IsActive() bool { return i.IsActiveAt(time.Now()) }
 
+// What an initiative wants the account to be. StateBlocked keeps the
+// account and shuts it: a leaver's, or that of someone on a long leave.
+const (
+	StateActive  = "active"
+	StateBlocked = "blocked"
+)
+
 // Initiative kinds. The value goes into the `kind` column verbatim.
 //
 //   - KindInheritance — derived from a structural attachment of the
@@ -75,13 +84,16 @@ func (i *Initiative) IsActive() bool { return i.IsActiveAt(time.Now()) }
 //     `justification`.
 //   - KindRequested — created through an approval workflow at the
 //     principal's request.
+//   - KindBirthright — a rule gives it to everyone like the principal.
+//   - KindGrace — a rule lets the principal keep what it has for a while;
+//     it makes no account and opens none that is blocked.
 //   - KindDelegated — issued by another principal acting on the
 //     subject's behalf. The delegator lives in `justification`.
 //
-// Grace-period extensions are not a separate kind — they manifest
-// as a follow-up initiative (of the original kind) with a bounded
-// ValidUntil, or as ValidUntil being pushed out on an existing row.
+// A rule names the kind of what it gives; these are the usual ones.
 const (
+	KindBirthright  = "birthright"
+	KindGrace       = "grace"
 	KindInheritance = "inheritance"
 	KindRequested   = "requested"
 	KindDelegated   = "delegated"

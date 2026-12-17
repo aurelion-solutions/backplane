@@ -39,7 +39,7 @@ type Repository interface {
 	GetByID(ctx context.Context, id uuid.UUID) (*Policy, error)
 	GetByNaturalKey(ctx context.Context, cartridgeRef, ruleID string) (*Policy, error)
 	List(ctx context.Context, f ListFilter) ([]*Policy, int, error)
-	ListActiveByCartridge(ctx context.Context, cartridgeRef string) ([]*Policy, error)
+	ListActive(ctx context.Context) ([]*Policy, error)
 	ListActiveByMechanisms(ctx context.Context, mechanisms []string) ([]*Policy, error)
 
 	Upsert(ctx context.Context, p *Policy) error
@@ -114,16 +114,14 @@ func (r *BunRepository) List(ctx context.Context, f ListFilter) ([]*Policy, int,
 	return out, total, nil
 }
 
-// ListActiveByCartridge returns every active rule belonging to one
-// cartridge — the sync manager uses this to diff against the
-// cartridge's current manifest set.
-func (r *BunRepository) ListActiveByCartridge(ctx context.Context, cartridgeRef string) ([]*Policy, error) {
+// ListActive returns every active rule — the sync manager uses this to
+// find the ones no cartridge has any more.
+func (r *BunRepository) ListActive(ctx context.Context) ([]*Policy, error) {
 	out := []*Policy{}
 	err := r.db.NewSelect().
 		Model(&out).
-		Where("cartridge_ref = ?", cartridgeRef).
 		Where("is_active = TRUE").
-		Order("rule_id ASC").
+		Order("cartridge_ref ASC", "rule_id ASC").
 		Scan(ctx)
 	if err != nil {
 		return nil, err

@@ -42,7 +42,9 @@ type SignInRecorder interface {
 
 // SignInRecord is one attempt to record.
 type SignInRecord struct {
-	TenantID  uuid.UUID
+	TenantID uuid.UUID
+	// SubjectID is who signed in; zero for a failed attempt.
+	SubjectID uuid.UUID
 	Username  string
 	Method    string
 	Outcome   string
@@ -96,6 +98,8 @@ type mfaRequiredBody struct {
 // magicStartRequest is the POST /login/magic-link/start body.
 type magicStartRequest struct {
 	Email string `json:"email"`
+	// ReturnTo is the page of the sign-in UI the link goes on to.
+	ReturnTo string `json:"return_to"`
 }
 
 // magicVerifyRequest is the POST /login/magic-link/verify body.
@@ -132,6 +136,7 @@ type userBody struct {
 
 // sessionBody is returned by POST /login and GET /session.
 type sessionBody struct {
+	SID        string   `json:"sid,omitempty"`
 	User       userBody `json:"user"`
 	ExpiresAt  string   `json:"expires_at"`
 	LastSeenAt string   `json:"last_seen_at,omitempty"`

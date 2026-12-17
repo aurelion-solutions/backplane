@@ -29,7 +29,13 @@ type Object struct {
 	GivenSite *string   `bun:"given_site"`
 	GivenBy   string    `bun:"given_by,notnull"`
 	GivenAt   time.Time `bun:"given_at,nullzero"`
-	// Gone is set once sources saw it and none does any more.
+	// ExpectedBy is the product that expects it, for an object no report
+	// brought; empty for one of the estate. ExpectedNames are what it may
+	// be reported under, besides its name.
+	ExpectedBy    string   `bun:"expected_by,notnull"`
+	ExpectedNames []string `bun:"expected_names,type:jsonb,notnull"`
+	// Gone is set once sources saw it and none does any more; of an
+	// expected one, once nobody expects it or it is there.
 	Gone        bool      `bun:"gone,notnull"`
 	FirstSeenAt time.Time `bun:"first_seen_at,notnull"`
 	LastSeenAt  time.Time `bun:"last_seen_at,notnull"`
@@ -74,6 +80,16 @@ type Package struct {
 	Arch          string `bun:"arch,pk"`
 	SourceName    string `bun:"source_name,notnull"`
 	SourceVersion string `bun:"source_version,notnull"`
+}
+
+// Label is a key and a value people and products put on an object. No
+// source brings one: what a source calls a label is an attribute.
+type Label struct {
+	bun.BaseModel `bun:"table:estate_labels,alias:elb"`
+
+	ObjectID string `bun:"object_id,pk"`
+	Key      string `bun:"key,pk"`
+	Value    string `bun:"value,notnull"`
 }
 
 // Waiting is a relation whose ends are not all in the estate yet, kept

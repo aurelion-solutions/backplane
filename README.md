@@ -19,7 +19,7 @@ bridges) share the same `internal/` packages and bootstrap.
 ```
 cmd/
 ├── backplane/                    composition root + HTTP API
-├── worker/                       orchestrator runner (pipeline runs)
+├── worker/                       carries out the steps of workflows
 ├── ingester/                     ingest MQ consumer → data lake
 ├── pdp/                          policy decision point (AuthN / AuthZ)
 ├── inference-gateway/            single network entry point for LLM inference
@@ -35,10 +35,10 @@ internal/
 │   ├── descriptor/               cartridge descriptor surface
 │   ├── events/                   domain Envelope + Sink + MQ publisher
 │   ├── logger/                   slog Logger factory
-│   ├── orchestrator/             pipeline catalog + beat + matcher
-│   ├── pipelines/ policies/      cartridge-sourced catalogs
+│   ├── policies/                 cartridge-sourced catalog
 │   ├── postgres/ rabbitmq/       bun.DB and amqp factories
-│   └── webserver/                echo.Echo factory + middleware
+│   ├── webserver/                echo.Echo factory + middleware
+│   └── workflows/                processes written as files: catalog, runs, schedules
 ├── inventory/                    domain entities + posture state (L1)
 │                                   persons, employments, org-units,
 │                                   workloads, principals, accounts,
@@ -50,7 +50,7 @@ internal/
 │   ├── policy_assessment/        mechanism dispatch (cedar / opa / sod / …)
 │   ├── risk/                     factor-decomposed priority scorer
 │   ├── owner_assignment/         finding → accountable owner
-│   ├── access_generate/          initiatives a principal should hold
+│   ├── access_generate/plan/apply  what accounts a principal is to have, the difference, and doing it
 │   ├── compliance_projection/    findings → external control languages
 │   └── finding_explanation/      proven finding → cited narrative
 ├── integrations/                 governed systems + connectors
@@ -90,7 +90,7 @@ directly — `main.go` wires a small adapter that satisfies the
 `core/` vs `inventory/` vs `engines/` vs `platform/` vs `integrations/`:
 - **core/** holds single in-process implementations we committed to:
   one Postgres driver, one HTTP server, one slog setup, one RabbitMQ
-  client, the cartridge provider and pipeline orchestrator.
+  client, the cartridge provider and the workflow engine.
 - **inventory/** holds the domain entities and posture state (L1) —
   identities, accounts, grants, secrets, consent, findings, evidence.
 - **engines/** holds the capability engines (L2) that act over that
@@ -171,7 +171,7 @@ Every `/api/v0` call carries a bearer token issued by pdp
 public keys (`oauth.jwks_url`) and the issuer (`oauth.issuer`): GET and
 HEAD need the scope `backplane:read`, everything else
 `backplane:write`, which includes read. No token or a bad one is 401, a
-missing scope 403. `/healthz`, `/.well-known/pipeline-schema.json` and
+missing scope 403. `/healthz`, `/.well-known/workflow-schema.json` and
 `/.well-known/oauth-protected-resource` are open. The last one names the
 issuer to sign in at (RFC 9728), and every 401 points at it in
 `WWW-Authenticate` (`resource_metadata`), so a client given only the
@@ -182,11 +182,12 @@ backplane's address finds where to get a token.
 | Liveness | `GET /healthz` |
 | Integrations | `…/applications` (CRUD + `…/{id}/matching-connector-instances`), `…/connector-instances` (register, list, remove) |
 | Identity inventory | `…/persons`, `…/employments`, `…/employee-records`, `…/org-units`, `…/customers`, `…/principals`, `…/workloads`, `…/accounts`, `…/workloads/{id}/lineage` |
-| Access & posture | `…/capability-grants`, `…/persons/{id}/access-profile`, `…/initiatives`, `…/findings`, `…/evidence-chains`, `…/policy-assessment-runs`, `…/policy-evaluation-outcomes` |
+| Access & posture | `…/capability-grants`, `…/persons/{id}/access-profile`, `…/access-plans`, `…/findings`, `…/evidence-chains`, `…/policy-assessment-runs`, `…/policy-evaluation-outcomes` |
 | Credentials & consent | `…/secrets/plain`, `…/secrets/certificates`, `…/consented-applications`, `…/consent-grants` |
 | Compliance projection | `…/policy-assessment-runs/{id}/projections[/{projection}[/controls/{control}\|/packet]]` |
 | Finding explanation | `POST …/findings/{id}/explanations`, `…/explanations/latest`, `…/explanation-jobs/{id}` |
-| Ingest & catalogs | `…/inventory/import` · `…/inventory/discover` · `…/inventory/ingest`, `…/cartridges`, `…/descriptor`, pipeline & policy catalogs, orchestrator runs |
+| Ingest & catalogs | `…/inventory/import` · `…/inventory/discover` · `…/inventory/ingest`, `…/cartridges`, `…/descriptor`, `…/policies` |
+| Workflows | `…/workflows`, `…/workflow-runs`, `…/workflow-steps`, `…/workflow-workers`, `…/workflow-actions`, `…/workflow-events` (see [`core/workflows`](internal/core/workflows/README.md)) |
 
 Inventory and posture surfaces are read-mostly over HTTP; writes flow
 through connector/ingest actions and the assessment engines, not direct

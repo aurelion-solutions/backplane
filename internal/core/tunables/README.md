@@ -11,7 +11,7 @@ The platform's third config plane. See **ADR-011** for the decision.
 | Plane | What | Change cadence |
 |---|---|---|
 | `core/config.Settings` | bootstrap/infra (DSN, MQ, signing key) | restart |
-| `core/policies`, `core/pipelines` | declarative **rules** from cartridges | hot-reload |
+| `core/policies`, `core/workflows` | declarative **rules** and processes from cartridges | hot-reload |
 | **`core/tunables`** | declarative **settings** (timeouts, modes, TTLs) | hot-reload |
 
 Config changes through **git only** (IaC/CaC). The HTTP surface is

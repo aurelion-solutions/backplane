@@ -23,8 +23,9 @@ func writeClient(t *testing.T, dir, file, body string) {
 
 func TestFilesystemProvider_Clients_Happy(t *testing.T) {
 	root := t.TempDir()
-	clientsDir := filepath.Join(root, "glyph", clientsSubdir)
-	writeClient(t, clientsDir, "spa.yaml", `
+	dir := filepath.Join(root, "shared", "products", "glyph")
+	writeClient(t, dir, "client.yaml", "client_id: glyph-admin\n")
+	writeClient(t, dir, "spa.client.yaml", `
 client_id: glyph-spa
 name: Demo SPA
 type: public
@@ -32,16 +33,16 @@ grant_types: [authorization_code]
 scopes: [openid, profile]
 redirect_uris: [http://localhost:3004/callback]
 `)
-	writeClient(t, clientsDir, ".hidden.yaml", "client_id: ignored\n")
-	writeClient(t, clientsDir, "notes.txt", "not yaml\n")
+	writeClient(t, dir, ".old.client.yaml", "client_id: ignored\n")
+	writeClient(t, dir, "manifest.yaml", "id: glyph\n")
 
 	p := NewFilesystemProvider(root)
-	got, err := p.Clients(Ref{ID: "glyph"})
+	got, err := p.Clients(Ref{ID: "products.glyph"})
 	if err != nil {
 		t.Fatalf("Clients: %v", err)
 	}
-	if len(got) != 1 {
-		t.Fatalf("got %d clients, want 1 (hidden + non-yaml ignored)", len(got))
+	if _, ok := got["glyph-admin"]; len(got) != 2 || !ok {
+		t.Fatalf("got %v, want glyph-admin and glyph-spa alone", got)
 	}
 	c, ok := got["glyph-spa"]
 	if !ok {
@@ -52,24 +53,10 @@ redirect_uris: [http://localhost:3004/callback]
 	}
 }
 
-func TestFilesystemProvider_Clients_NoDir(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "empty"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	got, err := NewFilesystemProvider(root).Clients(Ref{ID: "empty"})
-	if err != nil {
-		t.Fatalf("Clients: %v", err)
-	}
-	if len(got) != 0 {
-		t.Fatalf("got %d, want 0 for a bundle with no clients/ dir", len(got))
-	}
-}
-
 func TestFilesystemProvider_Clients_MissingID(t *testing.T) {
 	root := t.TempDir()
-	writeClient(t, filepath.Join(root, "glyph", clientsSubdir), "bad.yaml", "name: no id here\n")
-	_, err := NewFilesystemProvider(root).Clients(Ref{ID: "glyph"})
+	writeClient(t, filepath.Join(root, "shared", "products", "glyph"), "client.yaml", "name: no id here\n")
+	_, err := NewFilesystemProvider(root).Clients(Ref{ID: "products.glyph"})
 	if !errors.Is(err, ErrInvalidClient) {
 		t.Fatalf("err = %v, want ErrInvalidClient", err)
 	}

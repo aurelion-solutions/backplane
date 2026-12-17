@@ -19,7 +19,7 @@
 // evidence_hash is the canonical idempotency key: the same finding
 // surfaced by the same policy against the same anchors on a later
 // assessment run reuses the existing row (or surfaces as a no-op)
-// rather than duplicating. Severity follows the kernel enum
+// rather than duplicating. Severity is one of
 // (critical / high / medium / low) and is enforced by a CHECK
 // constraint.
 //

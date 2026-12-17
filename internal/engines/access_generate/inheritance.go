@@ -12,13 +12,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/uptrace/bun"
 
 	"github.com/aurelion-solutions/backplane/internal/inventory/capabilities"
 	"github.com/aurelion-solutions/backplane/internal/inventory/initiatives"
 	"github.com/aurelion-solutions/backplane/internal/inventory/org_units"
-	"github.com/aurelion-solutions/backplane/internal/inventory/principals"
-	"github.com/aurelion-solutions/backplane/internal/inventory/shared"
 )
 
 // orgUnitDNSep is the joiner used to render a leaf-to-root OrgUnit
@@ -32,94 +29,42 @@ const orgUnitDNSep = "/"
 // is typically under 10 levels deep.
 const orgUnitDNMaxDepth = 64
 
-// plannedInitiative is the in-memory shape every source produces.
-// Sources fan-in into a single []plannedInitiative which is then
-// diffed against the current persisted active set.
+// plannedInitiative is what a source says the principal is to have.
 //
-// Justification is the source-specific payload that ends up verbatim
-// in the `Initiative.Justification` jsonb column on Create. Each
-// source MUST set `source_rule_id` inside Justification so the diff
-// can match it against the current rows.
-//
-// SourceRuleID is also kept as a separate field so the engine can
-// stamp it into `Initiative.Actor` (`<engine actor>:<rule id>`)
-// without re-reading the jsonb on each Create.
+// Justification is kept with the initiative as it is. It carries
+// `source_rule_id` and, when the rule names them, `valid_from` and
+// `valid_until`: by these the diff knows a rule's initiative again.
 type plannedInitiative struct {
 	ApplicationID uuid.UUID
 	CapabilityID  *uuid.UUID
 	Kind          string
+	State         string
+	ValidFrom     *time.Time
+	ValidUntil    *time.Time
 	Justification map[string]any
 	SourceRuleID  string
 }
 
-// resolveInheritanceInitiatives projects the principal's structural
-// attachment (Employment → OrgUnit) through inheritance rules loaded
-// from the cartridge bundle.
-//
-// Inheritance is defined only for employment-backed principals.
-// Workload and customer principals get nothing here — those bodies
-// have their own future rule families.
-//
-// An employment whose validity window has closed contributes
-// nothing: the recompute is "in force right now", not historical.
-// When generative later runs for a principal that has gone
-// employment-inactive, the planned set comes back empty and the
-// diff tombstones every previously-issued inheritance initiative.
-func (e *Engine) resolveInheritanceInitiatives(ctx context.Context, _ bun.IDB, principalID uuid.UUID, _ RecomputeFilter) ([]plannedInitiative, error) {
-	rules, err := e.loadInheritanceRules(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(rules) == 0 {
+// inherited is what the rules of the principal's org unit give. Only an
+// employee whose employment is in force has any.
+func (e *Engine) inherited(ctx context.Context, who *subject, rules []InheritanceRule) ([]plannedInitiative, error) {
+	if who.employment == nil || !who.employment.IsActiveAt(e.deps.Now()) || who.orgUnit == "" {
 		return nil, nil
 	}
-
-	principal, err := e.deps.Principals.GetByID(ctx, principalID)
-	if err != nil {
-		if errors.Is(err, principals.ErrNotFound) {
-			return nil, fmt.Errorf("principal %s: %w", principalID, err)
-		}
-		return nil, err
-	}
-	if principal.Kind != shared.PrincipalKindEmployment {
-		// Inheritance rules only project onto employment bodies for v1.
-		return nil, nil
-	}
-	if principal.PrincipalEmploymentID == nil {
-		// Data integrity: an employment-kind principal without a
-		// body pointer is a bad row. Surface it instead of silently
-		// returning empty.
-		return nil, fmt.Errorf("principal %s: kind=employment but PrincipalEmploymentID is nil", principalID)
-	}
-
-	emp, err := e.deps.Employments.GetByID(ctx, *principal.PrincipalEmploymentID)
-	if err != nil {
-		return nil, fmt.Errorf("employment %s: %w", *principal.PrincipalEmploymentID, err)
-	}
-	if !emp.IsActiveAt(time.Now()) {
-		return nil, nil
-	}
-	if emp.OrgUnitID == nil {
-		// Employment without an OU contributes nothing — there is
-		// no DN to match against rules.
-		return nil, nil
-	}
-
-	dn, err := e.buildOrgUnitDN(ctx, *emp.OrgUnitID)
-	if err != nil {
-		return nil, fmt.Errorf("org_unit DN: %w", err)
-	}
-
 	planned := []plannedInitiative{}
-	for i := range rules {
-		rule := rules[i]
-		if rule.SourceOrgUnitDN != dn {
+	for _, rule := range rules {
+		if rule.SourceOrgUnitDN != who.orgUnit {
 			continue
 		}
 		for _, g := range rule.Grants {
 			p, err := e.expandGrant(ctx, rule, g)
 			if err != nil {
 				return nil, err
+			}
+			// Handed down until the last day of the employment, known or not.
+			if end := who.employment.EndDate; end != nil {
+				p.ValidUntil = end
+				p.Justification["valid_until"] = end.UTC().Format(time.RFC3339)
 			}
 			planned = append(planned, p)
 		}
@@ -144,6 +89,7 @@ func (e *Engine) expandGrant(ctx context.Context, rule InheritanceRule, g RuleGr
 	p := plannedInitiative{
 		ApplicationID: app.ID,
 		Kind:          initiatives.KindInheritance,
+		State:         initiatives.StateActive,
 		Justification: just,
 		SourceRuleID:  rule.RuleID,
 	}
@@ -198,28 +144,4 @@ func reverseInPlace(s []string) {
 	for i, j := 0, len(s)-1; i < j; i, j = i+1, j-1 {
 		s[i], s[j] = s[j], s[i]
 	}
-}
-
-// loadInheritanceRules pulls every policy manifest from the configured
-// bundle, filters by mechanism, and parses each body into an
-// InheritanceRule. Returns the parsed slice in stable rule-id order
-// so downstream diffs do not depend on cartridge file iteration.
-func (e *Engine) loadInheritanceRules(_ context.Context) ([]InheritanceRule, error) {
-	manifests, err := e.deps.Cartridges.Policies(e.deps.BundleRef)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]InheritanceRule, 0, len(manifests))
-	for ruleID, m := range manifests {
-		if m.Mechanism != MechanismInheritance {
-			continue
-		}
-		r, err := ParseInheritanceRule(ruleID, m.Body)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *r)
-	}
-	sortRulesByID(out)
-	return out, nil
 }

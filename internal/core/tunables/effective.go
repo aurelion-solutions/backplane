@@ -12,7 +12,7 @@ const (
 	// no cartridge contributed it.
 	SourceDefault = "default"
 	// sourcePrefix is prepended to a cartridge ref to form a value's
-	// source ("cartridge:popular").
+	// source ("cartridge:platform").
 	sourcePrefix = "cartridge:"
 )
 

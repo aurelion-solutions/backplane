@@ -11,7 +11,7 @@ func TestScore_FactorDecomposition(t *testing.T) {
 	// amplifier fires and the total caps at 100.
 	got := Score(Input{
 		Severity:   "critical",
-		Kind:       "terminated_access",
+		Rule:       []Factor{{Name: "terminated_subject", Points: 20}},
 		Privileged: true,
 		MFAEnabled: false,
 		Active:     false,
@@ -38,7 +38,7 @@ func TestScore_FactorDecomposition(t *testing.T) {
 }
 
 func TestScore_LowSeverityCleanAccount(t *testing.T) {
-	got := Score(Input{Severity: "low", Kind: "unused_access", Privileged: false, MFAEnabled: true, Active: true})
+	got := Score(Input{Severity: "low", Privileged: false, MFAEnabled: true, Active: true})
 	if got.Score != 5 {
 		t.Fatalf("expected score 5 (severity:low only), got %d (%+v)", got.Score, got.Factors)
 	}
@@ -48,7 +48,7 @@ func TestScore_LowSeverityCleanAccount(t *testing.T) {
 }
 
 func TestScore_Deterministic(t *testing.T) {
-	in := Input{Severity: "high", Kind: "privileged_access", Privileged: true, MFAEnabled: true, Active: true}
+	in := Input{Severity: "high", Privileged: true, MFAEnabled: true, Active: true}
 	a := Score(in)
 	b := Score(in)
 	if a.Score != b.Score || len(a.Factors) != len(b.Factors) {
@@ -61,7 +61,7 @@ func TestScore_Deterministic(t *testing.T) {
 }
 
 func TestScore_UnknownSeverityDefaultsLow(t *testing.T) {
-	got := Score(Input{Severity: "", Kind: "", Privileged: false, MFAEnabled: true, Active: true})
+	got := Score(Input{Severity: "", Privileged: false, MFAEnabled: true, Active: true})
 	if got.Score != 5 {
 		t.Fatalf("empty severity should default to low(5), got %d", got.Score)
 	}

@@ -44,6 +44,10 @@ func RegisterRoutes(g *echo.Group, deps Deps) {
 	g.GET("/authorize", authorizeHandler(deps))
 	g.POST("/token", tokenHandler(deps))
 	g.POST("/introspect", introspectHandler(deps))
+	if deps.Sessions != nil {
+		g.GET("/sign-ins/:sid", signInHandler(deps))
+		g.DELETE("/sign-ins/:sid", signOutHandler(deps))
+	}
 	g.GET("/jwks.json", jwksHandler(deps))
 	g.GET("/.well-known/openid-configuration", metadataHandler(deps))
 	g.GET("/.well-known/oauth-authorization-server", metadataHandler(deps))
@@ -135,7 +139,7 @@ func authorizeHandler(deps Deps) echo.HandlerFunc {
 			CodeChallengeMethod: q.Get("code_challenge_method"),
 			Nonce:               q.Get("nonce"),
 			SubjectID:           subject.ID,
-			SubjectUsername:     subject.Username,
+			SessionID:           subject.SessionID,
 		})
 		if err != nil {
 			return authorizeError(c, err, q.Get("redirect_uri"), q.Get("state"))
@@ -198,6 +202,8 @@ func authorizeErrorCode(err error) string {
 		return "unauthorized_client"
 	case errors.Is(err, auth_oauth.ErrInvalidScope):
 		return "invalid_scope"
+	case errors.Is(err, auth_oauth.ErrAccessDenied):
+		return "access_denied"
 	case errors.Is(err, auth_oauth.ErrInvalidRequest):
 		return "invalid_request"
 	default:
@@ -245,6 +251,74 @@ func introspectHandler(deps Deps) echo.HandlerFunc {
 	}
 }
 
+// signInClient is the product asking about a sign-in and the session it
+// names by the `sid` of its id_token; nil when it has been answered.
+func signInClient(c echo.Context, deps Deps) (*auth_oauth.Client, uuid.UUID, error) {
+	id, secret, _ := clientCredentials(c)
+	client, err := deps.Service.AuthenticateClient(c.Request().Context(), deps.DefaultTenant, id, secret)
+	if err != nil {
+		return nil, uuid.Nil, c.JSON(http.StatusUnauthorized, errorBody{Error: "invalid_client"})
+	}
+	sid, err := uuid.Parse(c.Param("sid"))
+	if err != nil {
+		return nil, uuid.Nil, c.JSON(http.StatusNotFound, errorBody{Error: "not_signed_in"})
+	}
+	return client, sid, nil
+}
+
+// signInHandler tells a product who the person behind a session is now, so
+// that one signed out, suspended or left without a role is out of it at
+// once. 404 is the answer for all of them.
+func signInHandler(deps Deps) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		client, sid, err := signInClient(c, deps)
+		if client == nil {
+			return err
+		}
+		ctx := c.Request().Context()
+		subject, err := deps.Sessions.ResolveByID(ctx, deps.DefaultTenant, sid)
+		if err != nil {
+			return signInError(c, err)
+		}
+		person, err := deps.Service.SignedIn(ctx, deps.DefaultTenant, subject.ID, client)
+		if err != nil {
+			return signInError(c, err)
+		}
+		c.Response().Header().Set("Cache-Control", "no-store")
+		return c.JSON(http.StatusOK, signInBody{
+			Sub:      subject.ID.String(),
+			Username: person.Username,
+			Email:    person.Email,
+			Name:     person.DisplayName,
+			Role:     person.Role,
+		})
+	}
+}
+
+// signOutHandler ends the session a person signed in to the product with:
+// they are signed out of the platform and every product.
+func signOutHandler(deps Deps) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		client, sid, err := signInClient(c, deps)
+		if client == nil {
+			return err
+		}
+		if err := deps.Sessions.End(c.Request().Context(), deps.DefaultTenant, sid); err != nil {
+			return c.JSON(http.StatusInternalServerError, errorBody{Error: "server_error"})
+		}
+		return c.NoContent(http.StatusNoContent)
+	}
+}
+
+// signInError keeps «not signed in» apart from «cannot tell»: a product
+// turns a person away on the first, and not because the database was down.
+func signInError(c echo.Context, err error) error {
+	if errors.Is(err, ErrNoSession) || errors.Is(err, auth_oauth.ErrAccessDenied) {
+		return c.JSON(http.StatusNotFound, errorBody{Error: "not_signed_in"})
+	}
+	return c.JSON(http.StatusInternalServerError, errorBody{Error: "server_error"})
+}
+
 func jwksHandler(deps Deps) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		b, err := json.Marshal(deps.Service.JWKS())
@@ -277,7 +351,10 @@ func metadataHandler(deps Deps) echo.HandlerFunc {
 // (client_secret_basic) or the form body (client_secret_post).
 func clientCredentials(c echo.Context) (id, secret string, ok bool) {
 	if u, p, has := c.Request().BasicAuth(); has {
-		return u, p, u != ""
+		// Both travel form-encoded inside Basic (RFC 6749 §2.3.1).
+		id, errID := url.QueryUnescape(u)
+		secret, errSecret := url.QueryUnescape(p)
+		return id, secret, errID == nil && errSecret == nil && id != ""
 	}
 	id = c.FormValue("client_id")
 	secret = c.FormValue("client_secret")

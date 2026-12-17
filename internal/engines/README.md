@@ -17,14 +17,16 @@ consumed by IGA, IDP, future PAM, etc. They are not product-specific.
 |---|---|
 | [inventory_discover](inventory_discover/) | Orchestrates a pull: tells a connector to start discovery and tracks the run until it completes. Does not touch the lake itself. |
 | [inventory_ingest](inventory_ingest/) | The single writer into the data lake. Hashes each record, dedupes against the latest revision per external_id, writes only what changed, emits `inventory.ingest.batch_received`. |
-| [inventory_normalize](inventory_normalize/) | Not a standalone engine — a package of orchestrator actions the worker runs to turn a raw lake batch into domain entities (accounts, employments, …). |
+| [inventory_normalize](inventory_normalize/) | Not a standalone engine — a package of workflow actions the worker runs to turn a raw lake batch into domain entities (accounts, employments, …). |
 | [inventory_import](inventory_import/) | Synchronous CSV-import façade: runs ingest + normalize for one dataset in a single request inside one transaction. |
 
-**Access** — what a principal should hold:
+**Access** — what accounts a principal is to have, and having it so:
 
 | Engine | Role |
 |---|---|
-| [access_generate](access_generate/) | Computes the initiatives a principal *should* hold by projecting structural state (employment, OU), ITSM requests, and delegations through cartridge rules; writes `desired_state`. |
+| [access_generate](access_generate/) | Works out by the cartridges' rules what accounts a principal is to have, and keeps the answer as initiatives. |
+| [access_plan](access_plan/) | Compares that with the accounts there are and writes the difference down as a plan. |
+| [access_apply](access_apply/) | Carries a plan out through the connectors and sees that it is done. What takes access away waits for a person's approval. |
 
 **Assessment** — turning state into findings and narratives:
 

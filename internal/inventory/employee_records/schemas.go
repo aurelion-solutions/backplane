@@ -87,8 +87,8 @@ func (p MatchCreatePayload) Validate() error {
 }
 
 // BulkItem is one element of POST /employee-records/bulk. Application
-// is referenced by external_id (`application_code` matches kernel's
-// Application.code unique key).
+// is referenced by external_id (`application_code` is the
+// Application's unique code).
 type BulkItem struct {
 	ApplicationCode string            `json:"application_code"`
 	ExternalID      string            `json:"external_id"`

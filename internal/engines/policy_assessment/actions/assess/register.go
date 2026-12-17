@@ -4,7 +4,7 @@
 
 package assess
 
-import "github.com/aurelion-solutions/backplane/internal/core/orchestrator/registry"
+import "github.com/aurelion-solutions/backplane/internal/core/workflows/registry"
 
 // Register hooks the policy_assessment.assess action into r.
 // Composition roots (cmd/worker) call this at startup so the loader

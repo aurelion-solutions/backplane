@@ -53,9 +53,8 @@ type PersonAPI interface {
 	CreatePersonWithEmployment(ctx context.Context, key, value string) (personID uuid.UUID, employmentID uuid.UUID, err error)
 
 	// PropagateAttribute upserts a non-determinator (key, value) onto
-	// the canonical Person tied to a successful match. Mirrors the
-	// kernel resolver's "copy mapped attributes to canonical" rule
-	// but applied at the Person level.
+	// the canonical Person tied to a successful match. Mapped
+	// attributes live on the Person.
 	PropagateAttribute(ctx context.Context, personID uuid.UUID, key, value string) error
 
 	// PrimaryEmploymentForPerson returns one currently-active

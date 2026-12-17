@@ -29,6 +29,9 @@ const (
 	// scopeOpenID triggers id_token minting on the authorization-code
 	// grant.
 	scopeOpenID = "openid"
+	// scopeEmail and scopeProfile put the email and the name in it.
+	scopeEmail   = "email"
+	scopeProfile = "profile"
 )
 
 // ClientStore is the narrow port the engine reads clients through. The
@@ -46,11 +49,19 @@ type CodeStore interface {
 	Consume(ctx context.Context, tenantID uuid.UUID, codeHash string) (*StoredCode, error)
 }
 
+// PeopleStore is the narrow port the engine reads people through: who
+// the subject is now and their role in the client. Returns
+// ErrAccessDenied for a subject who is suspended or gone.
+type PeopleStore interface {
+	Person(ctx context.Context, tenantID, subjectID uuid.UUID, clientID string) (*Person, error)
+}
+
 // Service is the authorization-server engine. It is stateless beyond its
 // dependencies and safe for concurrent use.
 type Service struct {
 	clients ClientStore
 	codes   CodeStore
+	people  PeopleStore
 	signer  *Signer
 	issuer  string
 	ttl     time.Duration
@@ -60,12 +71,13 @@ type Service struct {
 
 // NewService wires the engine. issuer is the token iss claim and the
 // audience for issued tokens; ttl is the access-token lifetime; codeTTL is
-// the authorization-code lifetime (~1m). codes may be nil for a
+// the authorization-code lifetime (~1m). codes and people may be nil for a
 // client_credentials-only deployment.
-func NewService(clients ClientStore, codes CodeStore, signer *Signer, issuer string, ttl, codeTTL time.Duration) *Service {
+func NewService(clients ClientStore, codes CodeStore, people PeopleStore, signer *Signer, issuer string, ttl, codeTTL time.Duration) *Service {
 	return &Service{
 		clients: clients,
 		codes:   codes,
+		people:  people,
 		signer:  signer,
 		issuer:  issuer,
 		ttl:     ttl,
@@ -85,15 +97,9 @@ func (s *Service) JWKS() jwk.Set { return s.signer.PublicSet() }
 // type all collapse to ErrInvalidClient — the caller must not learn
 // which.
 func (s *Service) IssueClientCredentials(ctx context.Context, req ClientCredentialsRequest) (*TokenResponse, error) {
-	c, err := s.clients.Lookup(ctx, req.TenantID, req.ClientID)
+	c, err := s.AuthenticateClient(ctx, req.TenantID, req.ClientID, req.ClientSecret)
 	if err != nil {
-		return nil, ErrInvalidClient
-	}
-	if c.Type != TypeConfidential || c.SecretHash == "" {
-		return nil, ErrInvalidClient
-	}
-	if !verifySecret(c.SecretHash, req.ClientSecret) {
-		return nil, ErrInvalidClient
+		return nil, err
 	}
 	if !contains(c.GrantTypes, GrantClientCredentials) {
 		return nil, ErrUnauthorizedClient

@@ -12,8 +12,8 @@
 // Why a separate process:
 //   - backplane stays responsive (no million-message consumer
 //     hogging its goroutines),
-//   - worker stays a pure orchestrator runner (no shared concerns
-//     with lake writes, free to grow external actions),
+//   - worker only carries out the steps of workflows (no shared
+//     concerns with lake writes, free to grow external actions),
 //   - ingester scales horizontally — N replicas drain the same
 //     durable queue, AMQP shards deliveries automatically.
 //

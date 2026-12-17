@@ -7,6 +7,7 @@ package auth_magiclink
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -64,7 +65,7 @@ func TestStartVerifyRoundtrip(t *testing.T) {
 	svc, _, del := newSvc(t)
 	tenant := uuid.New()
 
-	if err := svc.Start(context.Background(), tenant, "alex@example.com"); err != nil {
+	if err := svc.Start(context.Background(), tenant, "alex@example.com", ""); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	if !strings.HasPrefix(del.link, "http://localhost:3004/login/magic?token=") {
@@ -82,7 +83,7 @@ func TestStartVerifyRoundtrip(t *testing.T) {
 func TestStart_NoEnumeration(t *testing.T) {
 	svc, _, del := newSvc(t)
 	// Unknown email → success-shaped, but nothing sent.
-	if err := svc.Start(context.Background(), uuid.New(), "ghost@example.com"); err != nil {
+	if err := svc.Start(context.Background(), uuid.New(), "ghost@example.com", ""); err != nil {
 		t.Fatalf("start should not error for unknown email: %v", err)
 	}
 	if del.link != "" {
@@ -93,7 +94,7 @@ func TestStart_NoEnumeration(t *testing.T) {
 func TestVerify_SingleUse(t *testing.T) {
 	svc, _, del := newSvc(t)
 	tenant := uuid.New()
-	_ = svc.Start(context.Background(), tenant, "alex@example.com")
+	_ = svc.Start(context.Background(), tenant, "alex@example.com", "")
 	tok := tokenFromLink(del.link)
 	if _, err := svc.Verify(context.Background(), tenant, tok); err != nil {
 		t.Fatalf("first verify: %v", err)
@@ -106,10 +107,32 @@ func TestVerify_SingleUse(t *testing.T) {
 func TestVerify_Expired(t *testing.T) {
 	svc, _, del := newSvc(t)
 	tenant := uuid.New()
-	_ = svc.Start(context.Background(), tenant, "alex@example.com")
+	_ = svc.Start(context.Background(), tenant, "alex@example.com", "")
 	tok := tokenFromLink(del.link)
 	svc.now = func() time.Time { return time.Now().Add(2 * time.Minute) }
 	if _, err := svc.Verify(context.Background(), tenant, tok); !errors.Is(err, ErrInvalidToken) {
 		t.Errorf("expired err = %v, want ErrInvalidToken", err)
+	}
+}
+
+func TestTheLinkGoesOnOnlyToAPathOfTheSignInUI(t *testing.T) {
+	for returnTo, want := range map[string]string{
+		"/authorize?client_id=mint": "/authorize?client_id=mint",
+		"https://evil.example/":     "",
+		"//evil.example/":           "",
+		"/\\evil.example/":          "",
+		"":                          "",
+	} {
+		svc, _, del := newSvc(t)
+		if err := svc.Start(context.Background(), uuid.New(), "alex@example.com", returnTo); err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(del.link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := u.Query().Get("return_to"); got != want {
+			t.Errorf("return_to of %q = %q, want %q", returnTo, got, want)
+		}
 	}
 }

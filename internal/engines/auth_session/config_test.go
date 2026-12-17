@@ -68,7 +68,7 @@ func TestLoad_Defaults(t *testing.T) {
 
 func TestLoad_CartridgeOverride(t *testing.T) {
 	src := &memSource{frags: map[string]cartridges.ConfigFragment{
-		"popular": {"session": {
+		"platform": {"session": {
 			"idle_timeout": "15m",
 			"binding":      "device",
 			"remember_me":  false,

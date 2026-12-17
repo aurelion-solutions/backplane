@@ -4,7 +4,7 @@
 
 package access_grant_record
 
-// Args is the input contract — populated by the matcher from the
+// Args is the input contract — filled from the
 // inventory.ingest.batch_received event via args_from_payload.
 type Args struct {
 	BatchID string `json:"batch_id"`

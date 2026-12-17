@@ -10,7 +10,7 @@ import (
 )
 
 // BulkLimit is the maximum number of items accepted by POST
-// /persons/bulk in one request. Matches the kernel cap.
+// /persons/bulk in one request.
 const BulkLimit = 500
 
 // CreatePayload is the POST /persons body.

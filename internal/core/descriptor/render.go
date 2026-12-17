@@ -52,6 +52,7 @@ type compiledField struct {
 	byState     map[string]renderable
 	transforms  []Transform
 	onCollision Resolver
+	maxLength   int
 }
 
 // renderable is the compiled form of one value: either a parsed
@@ -149,6 +150,7 @@ func compileField(
 		return nil, nil, fmt.Errorf("field %q transforms: %w", name, err)
 	}
 	cf.transforms = transforms
+	cf.maxLength = maxLength(f.Transforms)
 
 	if f.OnCollision != "" {
 		if r, ok := resolvers[f.OnCollision]; ok {
@@ -348,6 +350,7 @@ func applyPipeline(
 			Value:       s,
 			Principal:   in.Principal,
 			Application: in.Application,
+			MaxLength:   f.maxLength,
 		})
 		if err != nil {
 			return nil, false, fmt.Errorf("field %q resolver: %w", name, err)

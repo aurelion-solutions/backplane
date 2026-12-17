@@ -63,8 +63,8 @@ func (l *landing) underKnownIDs(ctx context.Context, r *Report) (*Report, error)
 // glue makes each network device a collect brings for the first time
 // the device the same connector's sweep found and nothing has walked
 // yet, when it holds an address that one answered at: the found one's
-// id becomes a name of it, its sightings and the site a person gave it
-// pass to it, and the found one is gone. A device that holds addresses
+// id becomes a name of it, its sightings, its labels and the site a
+// person gave it pass to it, and the found one is gone. A device that holds addresses
 // of several found ones is glued to none.
 //
 // Only the same connector's sweep: a connector stands in one segment of
@@ -136,8 +136,8 @@ func (l *landing) glue(ctx context.Context, connector string, r *Report, have ma
 }
 
 // absorb makes found a name of device: its sightings, its first sight
-// and the site a person gave it pass to device, its attributes stand
-// under device's own, and found is gone.
+// and the site a person gave it pass to device, its attributes and its
+// labels stand under device's own, and found is gone.
 func (l *landing) absorb(ctx context.Context, device, found *Object, seen []*Presence) error {
 	repo, db := l.s.repo, l.db
 	attrs := maps.Clone(found.Attrs)
@@ -151,6 +151,9 @@ func (l *landing) absorb(ctx context.Context, device, found *Object, seen []*Pre
 	}
 	found.Gone = true
 	if err := repo.SaveObjects(ctx, db, []*Object{device, found}); err != nil {
+		return err
+	}
+	if _, err := l.passLabels(ctx, device.ID, found.ID); err != nil {
 		return err
 	}
 	stretches := make([]*Presence, 0, 2*len(seen))

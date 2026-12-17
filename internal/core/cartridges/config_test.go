@@ -13,7 +13,7 @@ import (
 
 func TestFilesystem_Config_ParsesFragment(t *testing.T) {
 	root := t.TempDir()
-	dir := filepath.Join(root, "popular")
+	dir := filepath.Join(root, "shared", "platform")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestFilesystem_Config_ParsesFragment(t *testing.T) {
 	}
 
 	p := NewFilesystemProvider(root)
-	frag, err := p.Config(Ref{ID: "popular"})
+	frag, err := p.Config(Ref{ID: "platform"})
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}
@@ -45,10 +45,10 @@ func TestFilesystem_Config_ParsesFragment(t *testing.T) {
 
 func TestFilesystem_Config_MissingFileIsEmpty(t *testing.T) {
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "bare"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "shared", "products", "bare"), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	frag, err := NewFilesystemProvider(root).Config(Ref{ID: "bare"})
+	frag, err := NewFilesystemProvider(root).Config(Ref{ID: "products.bare"})
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestFilesystem_Config_MissingFileIsEmpty(t *testing.T) {
 
 func TestFilesystem_Config_InvalidYAML(t *testing.T) {
 	root := t.TempDir()
-	dir := filepath.Join(root, "broken")
+	dir := filepath.Join(root, "shared", "products", "broken")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestFilesystem_Config_InvalidYAML(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("session: 5\n"), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	_, err := NewFilesystemProvider(root).Config(Ref{ID: "broken"})
+	_, err := NewFilesystemProvider(root).Config(Ref{ID: "products.broken"})
 	if !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("want ErrInvalidConfig, got %v", err)
 	}

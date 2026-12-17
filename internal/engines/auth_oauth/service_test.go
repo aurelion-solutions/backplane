@@ -31,11 +31,11 @@ func hashSecret(s string) string {
 
 func newTestService(t *testing.T, c *Client) *Service {
 	t.Helper()
-	signer, err := NewSigner("", "test-kid")
+	signer, err := NewSigner("")
 	if err != nil {
 		t.Fatalf("NewSigner: %v", err)
 	}
-	return NewService(fakeStore{c: c}, nil, signer, "https://issuer.test", time.Hour, time.Minute)
+	return NewService(fakeStore{c: c}, nil, nil, signer, "https://issuer.test", time.Hour, time.Minute)
 }
 
 func demoClient(tenant uuid.UUID) *Client {

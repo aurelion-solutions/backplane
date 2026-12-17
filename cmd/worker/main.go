@@ -2,15 +2,13 @@
 //
 // SPDX-License-Identifier: BUSL-1.1
 
-// Command worker is a stand-alone orchestrator runner. It claims
-// pending Pipeline Runs from Postgres (FOR UPDATE SKIP LOCKED),
-// executes their steps via the in-process action registry, and writes
-// status back through orchestrator.Service.
+// Command worker carries out the steps of workflows that call the
+// backplane's own actions. It moves no run and decides nothing of one: it
+// takes a step that waits, does it, and says how it ended.
 //
-// Scale-out: run N processes; each opens E executor slots
-// (AURELION_WORKER_SLOTS, default 4). Slots compete for the same
-// pending queue — at-most-one delivery is enforced by SKIP LOCKED +
-// the status-guarded UPDATE inside Service.ClaimPendingRun.
+// Run as many as there is work for: they share one line of steps, and a
+// step is taken by one of them. AURELION_WORKER_SLOTS is how many steps a
+// worker carries out at once, AURELION_WORKER_TAGS the labels it wears.
 package main
 
 import (
@@ -22,26 +20,32 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
+	"github.com/aurelion-solutions/backplane/cmd/internal/wiring"
 	"github.com/aurelion-solutions/backplane/internal/core/cartridges"
 	"github.com/aurelion-solutions/backplane/internal/core/config"
 	"github.com/aurelion-solutions/backplane/internal/core/events"
 	"github.com/aurelion-solutions/backplane/internal/core/logger"
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator"
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/actions/noop"
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/loader"
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/registry"
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/runner"
 	"github.com/aurelion-solutions/backplane/internal/core/postgres"
 	"github.com/aurelion-solutions/backplane/internal/core/rabbitmq"
+	"github.com/aurelion-solutions/backplane/internal/core/workflows"
+	"github.com/aurelion-solutions/backplane/internal/core/workflows/actions/http"
+	"github.com/aurelion-solutions/backplane/internal/core/workflows/actions/noop"
+	"github.com/aurelion-solutions/backplane/internal/core/workflows/registry"
+	"github.com/aurelion-solutions/backplane/internal/engines/access_apply"
+	access_apply_action "github.com/aurelion-solutions/backplane/internal/engines/access_apply/action"
+	"github.com/aurelion-solutions/backplane/internal/engines/access_generate"
+	access_generate_run "github.com/aurelion-solutions/backplane/internal/engines/access_generate/actions/run"
+	"github.com/aurelion-solutions/backplane/internal/engines/access_plan"
+	access_plan_action "github.com/aurelion-solutions/backplane/internal/engines/access_plan/action"
 	normalize_access_grant "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/access_grant_record"
 	normalize_account "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/account"
 	normalize_employee "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/employee"
 	normalize_estate "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/estate"
 	normalize_orgunit "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/orgunit"
+	normalize_person "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/person"
 	"github.com/aurelion-solutions/backplane/internal/engines/policy_assessment"
 	"github.com/aurelion-solutions/backplane/internal/engines/policy_assessment/actions/assess"
 	cedarmech "github.com/aurelion-solutions/backplane/internal/engines/policy_assessment/mechanisms/cedar"
@@ -54,16 +58,24 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/files"
 	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/tasks"
 	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/wire"
+	"github.com/aurelion-solutions/backplane/internal/inventory/access_plans"
 	"github.com/aurelion-solutions/backplane/internal/inventory/accounts"
+	"github.com/aurelion-solutions/backplane/internal/inventory/capabilities"
 	"github.com/aurelion-solutions/backplane/internal/inventory/capability_grants"
 	"github.com/aurelion-solutions/backplane/internal/inventory/capability_mappings"
 	"github.com/aurelion-solutions/backplane/internal/inventory/consent"
+	"github.com/aurelion-solutions/backplane/internal/inventory/directory_users"
 	"github.com/aurelion-solutions/backplane/internal/inventory/employee_provider_mappings"
 	"github.com/aurelion-solutions/backplane/internal/inventory/employment_record_matches"
 	"github.com/aurelion-solutions/backplane/internal/inventory/employments"
 	"github.com/aurelion-solutions/backplane/internal/inventory/estate"
+	estate_labels "github.com/aurelion-solutions/backplane/internal/inventory/estate/actions"
 	"github.com/aurelion-solutions/backplane/internal/inventory/evidence_chain"
 	"github.com/aurelion-solutions/backplane/internal/inventory/findings"
+	"github.com/aurelion-solutions/backplane/internal/inventory/incidents"
+	incidents_keyed "github.com/aurelion-solutions/backplane/internal/inventory/incidents/actions"
+	"github.com/aurelion-solutions/backplane/internal/inventory/initiatives"
+	"github.com/aurelion-solutions/backplane/internal/inventory/oauth_clients"
 	"github.com/aurelion-solutions/backplane/internal/inventory/org_units"
 	"github.com/aurelion-solutions/backplane/internal/inventory/persons"
 	"github.com/aurelion-solutions/backplane/internal/inventory/policy_assessment_runs"
@@ -71,8 +83,10 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/inventory/principals"
 	"github.com/aurelion-solutions/backplane/internal/inventory/secrets"
 	"github.com/aurelion-solutions/backplane/internal/inventory/shared"
+	"github.com/aurelion-solutions/backplane/internal/inventory/teams"
 	"github.com/aurelion-solutions/backplane/internal/inventory/workload_lineage"
 	"github.com/aurelion-solutions/backplane/internal/inventory/workloads"
+	mail_send "github.com/aurelion-solutions/backplane/internal/platform/mail/actions"
 	"github.com/aurelion-solutions/backplane/internal/platform/secretmanagers"
 	"github.com/aurelion-solutions/backplane/internal/platform/siem"
 	"github.com/aurelion-solutions/backplane/internal/platform/storage"
@@ -86,6 +100,9 @@ const (
 	storageProvider    = "file"
 )
 
+// tenant is the one tenant there is.
+var tenant = uuid.MustParse("00000000-0000-0000-0000-000000000001")
+
 func main() {
 	printBanner()
 	log := logger.New(os.Stderr, logLevel)
@@ -96,11 +113,10 @@ func main() {
 }
 
 func printBanner() {
-	fmt.Println("worker — orchestrator runner node")
+	fmt.Println("worker — carries out the steps of workflows")
 	fmt.Println()
-	fmt.Println("  Claims pending Pipeline Runs from Postgres (FOR UPDATE SKIP LOCKED)")
-	fmt.Println("  and executes their steps in process. Tune slot count via")
-	fmt.Println("  AURELION_WORKER_SLOTS (default 4).")
+	fmt.Println("  AURELION_WORKER_SLOTS  steps at once (default 4)")
+	fmt.Println("  AURELION_WORKER_TAGS   labels it wears, comma-separated")
 	fmt.Println()
 }
 
@@ -147,7 +163,7 @@ func run(log *slog.Logger) error {
 	eventsSink := events.NewMQ(mq.Channel, settings.RabbitMQ.EventsExchange)
 	log.Info("events sink ready")
 
-	// Cartridges + pipeline catalog.
+	// Cartridges: the policies and what access is given for.
 	cf := cartridges.NewFactory()
 	cartridges.RegisterFilesystem(cf, settings.Cartridges.Root)
 	provider, err := cf.Get(settings.Cartridges.Provider)
@@ -171,10 +187,15 @@ func run(log *slog.Logger) error {
 	}
 	log.Info("storage selected", slog.String("provider", storageProvider))
 
-	// Action registry: noop (smoke / HITL test surface) +
-	// inventory_normalize actions.
+	// Every action a workflow may call of the backplane.
 	reg := registry.New()
 	noop.Register(reg)
+	http.Register(reg)
+	mailSender, mailFrom, err := wiring.Mail(settings.Mail)
+	if err != nil {
+		return err
+	}
+	mail_send.Register(reg, mailSender, mailFrom)
 	normalize_account.Register(reg, normalize_account.Deps{
 		Lake: st,
 		Repo: accounts.NewBunRepository(),
@@ -193,6 +214,7 @@ func run(log *slog.Logger) error {
 		Matches:  employment_record_matches.NewBunRepository(),
 	})
 	normalize_orgunit.Register(reg, normalize_orgunit.Deps{Lake: st})
+	normalize_person.Register(reg, normalize_person.Deps{Lake: st})
 
 	// policy_assessment engine: store of cartridge-loaded policies +
 	// dispatcher with the mechanism handlers this worker supports.
@@ -226,8 +248,7 @@ func run(log *slog.Logger) error {
 		workerLineagePersonAdapter{repo: personsRepo},
 	)
 
-	// policy_assessment.assess action — pipeline-runnable unit that
-	// evaluates the active policy catalogue against the inventory
+	// policy_assessment.assess evaluates the active policy catalogue against the inventory
 	// snapshot and persists findings.
 	assess.Register(reg, assess.Deps{
 		DB:             db,
@@ -253,7 +274,7 @@ func run(log *slog.Logger) error {
 		Dispatcher:   policyDispatcher,
 	})
 
-	// connectors.send — a walk on a schedule: a task for each application
+	// connectors.send — a task for each application
 	// named, to the connector its tags choose. Tasks are signed with the
 	// backplane's key, so a worker without the key in its settings sends
 	// none.
@@ -263,6 +284,7 @@ func run(log *slog.Logger) error {
 		Applications: workerApplicationsCarrying{svc: appsSvc},
 		Unable:       "the connector signing key is not in this worker's settings (connectors.signing_key_b64)",
 	}
+	var taskSvc *tasks.Service
 	if settings.Connectors.SigningKeyB64 != "" {
 		connKey, err := wire.CenterKey(settings.Connectors.SigningKeyB64)
 		if err != nil {
@@ -273,7 +295,7 @@ func run(log *slog.Logger) error {
 			return fmt.Errorf("connector tasks channel: %w", err)
 		}
 		defer func() { _ = taskChan.Close() }()
-		taskSvc, err := tasks.NewService(
+		taskSvc, err = tasks.NewService(
 			tasks.NewBunRepository(db),
 			connRepo,
 			workerApplicationsForTasks{svc: appsSvc},
@@ -297,80 +319,119 @@ func run(log *slog.Logger) error {
 
 	// inventory_normalize.estate — what connectors' collects brought,
 	// from the kept task results into the estate.
-	normalize_estate.Register(reg, normalize_estate.Deps{
-		Tasks:  tasks.NewBunRepository(db),
-		Estate: estate.NewService(estate.NewBunRepository(), db, nil),
+	estateSvc := estate.NewService(estate.NewBunRepository(), db, nil)
+	normalize_estate.Register(reg, normalize_estate.Deps{Tasks: tasks.NewBunRepository(db), Estate: estateSvc})
+
+	// labels.set, labels.remove.
+	estate_labels.Register(reg, estateSvc)
+
+	// access_generate.run, access_plan.plan, access_apply.run and .due —
+	// who is to have which accounts, what is to be done for it, and doing it.
+	inTx := directory_users.BunTx(db)
+	accountsRepo := accounts.NewBunRepository()
+	principalsRepo := principals.NewBunRepository(db)
+	orgUnitsRepo := org_units.NewBunRepository(db, nil)
+	applicationsRepo := applications.NewBunRepository(db)
+	accessRules := policy_assessment.NewDispatcher()
+	accessRules.Register(opamech.New())
+	accessEngine, err := access_generate.New(access_generate.Deps{
+		Cartridges:   provider,
+		Rules:        wiring.AccessRules{Dispatcher: accessRules},
+		Initiatives:  initiatives.NewBunRepository(),
+		Principals:   principalsRepo,
+		Employments:  empsRepo,
+		OrgUnits:     orgUnitsRepo,
+		Applications: applicationsRepo,
+		Capabilities: capabilities.NewBunRepository(db),
+		DB:           db,
+		Events:       eventsSink,
+		Actor:        "engine:access_generate",
 	})
-
-	log.Info("action registry ready", slog.Int("actions", len(reg.All())))
-
-	pipelineLoader := &loader.Loader{Actions: nil} // see backplane main for rationale
-	catalog, err := orchestrator.LoadFromCartridges(provider, pipelineLoader, nil)
 	if err != nil {
-		return fmt.Errorf("orchestrator: load pipelines: %w", err)
+		return fmt.Errorf("access_generate engine: %w", err)
 	}
-	log.Info("pipeline catalog loaded",
-		slog.Int("pipelines", len(catalog.All())),
-		slog.Any("cartridges", catalog.Sources()),
+	access_generate_run.Register(reg, access_generate_run.Deps{Engine: accessEngine})
+	accessPlans := access_plans.NewService(access_plans.Deps{
+		Repo: access_plans.NewRepository(),
+		InTx: access_plans.InTx(inTx),
+		Sink: eventsSink,
+	})
+	access_plan_action.Register(reg, access_plan.New(access_plan.Deps{
+		InTx:         access_plans.InTx(inTx),
+		Lock:         wiring.LockAccess,
+		Generator:    wiring.Generator{Engine: accessEngine},
+		Plans:        accessPlans,
+		Initiatives:  initiatives.NewBunRepository(),
+		Accounts:     accountsRepo,
+		Principals:   principalsRepo,
+		Employments:  empsRepo,
+		Persons:      personsRepo,
+		OrgUnits:     orgUnitsRepo,
+		Applications: applicationsRepo,
+		Cartridges:   provider,
+	}))
+	applyDeps := access_apply.Deps{
+		InTx:        access_plans.InTx(inTx),
+		Lock:        wiring.HoldAccess(db),
+		Plans:       accessPlans,
+		Initiatives: initiatives.NewBunRepository(),
+		Principals:  principalsRepo,
+		Accounts:    accountsRepo,
+	}
+	if taskSvc != nil {
+		applyDeps.Tasks = taskSvc
+	}
+	access_apply_action.Register(reg, access_apply.New(applyDeps))
+
+	// incidents.keep, incidents.move, incidents.update.
+	outsideITSM, err := wiring.ITSM(settings.ITSM)
+	if err != nil {
+		return fmt.Errorf("itsm: %w", err)
+	}
+	incidents_keyed.Register(reg, incidents.NewService(incidents.Deps{
+		Repo: incidents.NewRepository(),
+		InTx: incidents.InTx(inTx),
+		People: directory_users.NewService(directory_users.Deps{
+			Repo:     directory_users.NewRepository(),
+			InTx:     inTx,
+			Products: oauth_clients.NewRoles(directory_users.ErrUnknownClient),
+			Sink:     eventsSink,
+			Log:      log,
+		}),
+		Teams:   teams.NewService(teams.Deps{Repo: teams.NewRepository(), InTx: teams.InTx(inTx), Sink: eventsSink, Log: log}),
+		Outside: outsideITSM,
+		Sink:    eventsSink,
+		Log:     log,
+	}), tenant)
+
+	host, err := os.Hostname()
+	if err != nil {
+		return fmt.Errorf("the name of this host: %w", err)
+	}
+	executor := &workflows.Executor{
+		Service: workflows.NewService(workflows.Deps{
+			Repo: workflows.NewRepository(),
+			InTx: workflows.InTx(inTx),
+			Sink: eventsSink,
+			Log:  log,
+		}),
+		Actions: reg,
+		Secrets: settings.Workflows.Secrets,
+		Name:    fmt.Sprintf("%s-%d", host, os.Getpid()),
+		Labels:  envTags("AURELION_WORKER_TAGS"),
+		Slots:   envInt("AURELION_WORKER_SLOTS", defaultWorkerSlots),
+		Log:     log,
+	}
+	log.Info("worker ready",
+		slog.String("name", executor.Name),
+		slog.Int("actions", len(reg.All())),
+		slog.Int("slots", executor.Slots),
+		slog.Any("labels", executor.Labels),
 	)
-
-	svc := orchestrator.NewService(orchestrator.NewBunRepository())
-
-	slots := envInt("AURELION_WORKER_SLOTS", defaultWorkerSlots)
-	tags := envTags("AURELION_WORKER_TAGS")
-	log.Info("starting worker slots",
-		slog.Int("slots", slots),
-		slog.Any("tags", tags),
-	)
-
-	var wg sync.WaitGroup
-
-	// Cartridge mtime watcher — rebuilds the pipeline catalog when
-	// any cartridge YAML changes on disk. 5 s polling, same baseline
-	// as the backplane sync loop.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		orchestrator.RunCatalogWatcher(
-			ctx,
-			catalog,
-			provider,
-			pipelineLoader,
-			nil,
-			settings.Cartridges.Root,
-			cartridges.DefaultPollInterval,
-			log.With(slog.String("component", "catalog_watcher")),
-		)
-	}()
-
-	for i := 0; i < slots; i++ {
-		wid := runner.NewWorkerIdentity(i, tags)
-		r := runner.New(db, svc, reg, catalog, log.With(slog.Int("slot", i)), eventsSink, wid)
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := r.WorkLoop(ctx); err != nil {
-				log.Error("work loop terminated", slog.Any("err", err))
-			}
-		}()
+	if err := executor.Run(ctx); err != nil {
+		return err
 	}
-
-	<-ctx.Done()
-	log.Info("shutdown signal received — waiting for slots to drain")
-
-	drainCtx, cancelDrain := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancelDrain()
-	done := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		log.Info("worker stopped cleanly")
-	case <-drainCtx.Done():
-		log.Warn("worker drain timeout — exiting (reclaim sweep will pick up stragglers)")
-	}
+	log.Info("worker stopped")
 	return nil
 }
 
@@ -387,8 +448,7 @@ func envInt(key string, fallback int) int {
 }
 
 // envTags parses a CSV env var (e.g. "gpu,llm,prod") into a deduped,
-// trimmed slice of non-empty entries. Returns nil for unset/empty
-// vars — runner.NewWorkerIdentity makes the defensive copy.
+// trimmed slice of non-empty entries. Returns nil for unset/empty vars.
 func envTags(key string) []string {
 	v := strings.TrimSpace(os.Getenv(key))
 	if v == "" {

@@ -2,15 +2,15 @@
 //
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package send ships the pipeline action connectors.send: one task for
+// Package send ships the workflow action connectors.send: one task for
 // each application named, or for every application in service that
 // carries the tags named. Each task goes to the connector the
 // application's own tags choose, with its whole input.
 //
-// It is how a walk comes round on a schedule: a pipeline with a
+// It is how a walk comes round on a schedule: a workflow with a
 // schedule trigger and this one step.
 //
-//	pipeline:
+//	workflow:
 //	  name: estate.collect
 //	  version: 1
 //	  schema_version: 1
@@ -26,7 +26,7 @@
 //	        tags: [linux, msk]    # or  applications: [web01, web02]
 //
 // The step is over as soon as the tasks are out; what the connectors
-// answer is kept by the tasks slice under the pipeline run's id as the
+// answer is kept by the tasks slice under the run's id as the
 // correlation id. An application no task went out for is named in the
 // step's result and does not stop the others.
 //

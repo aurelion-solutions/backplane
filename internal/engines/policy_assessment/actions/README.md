@@ -1,6 +1,6 @@
 # policy_assessment.actions
 
-Orchestrator entry points into the policy-assessment engine. One
+What workflows call of the policy-assessment engine. One
 sub-package per action.
 
 | Action | Pair | Purpose |

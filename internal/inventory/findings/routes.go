@@ -55,7 +55,7 @@ func listHandler(repo Repository) echo.HandlerFunc {
 			{"application_id", &f.ApplicationID},
 			{"policy_id", &f.PolicyID},
 			{"assessment_run_id", &f.AssessmentRunID},
-			{"last_seen_run_id", &f.LastSeenRunID},
+			{"seen_in_run_id", &f.SeenInRunID},
 		} {
 			if s := c.QueryParam(p.q); s != "" {
 				id, err := uuid.Parse(s)

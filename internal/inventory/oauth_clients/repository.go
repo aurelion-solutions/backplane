@@ -30,12 +30,9 @@ type Repository interface {
 	// (tenant_id, client_id), reactivating it and clearing removed_at — the
 	// insert / update / resurrect path for the sync loop.
 	Upsert(ctx context.Context, db bun.IDB, c *OAuthClient) error
-	// ListActiveByCartridge returns the active clients a bundle manages —
-	// the sync loop's basis for detecting removals.
-	ListActiveByCartridge(ctx context.Context, db bun.IDB, cartridgeRef string) ([]*OAuthClient, error)
 	// ListActiveManaged returns every active cartridge-managed client (any
-	// bundle). The sync loop deactivates those no bundle still declares —
-	// covering a client removed from a bundle AND a whole bundle deleted.
+	// cartridge). The sync loop deactivates those no cartridge still declares —
+	// covering a client removed from a cartridge AND a whole cartridge deleted.
 	ListActiveManaged(ctx context.Context, db bun.IDB) ([]*OAuthClient, error)
 	// MarkRemoved deactivates a client that has left its cartridge.
 	MarkRemoved(ctx context.Context, db bun.IDB, id uuid.UUID, removedAt time.Time) error
@@ -104,25 +101,13 @@ func (r *repository) Upsert(ctx context.Context, db bun.IDB, c *OAuthClient) err
 		Set("grant_types = EXCLUDED.grant_types").
 		Set("scopes = EXCLUDED.scopes").
 		Set("redirect_uris = EXCLUDED.redirect_uris").
+		Set("roles = EXCLUDED.roles").
 		Set("cartridge_ref = EXCLUDED.cartridge_ref").
 		Set("is_active = TRUE").
 		Set("removed_at = NULL").
 		Set("updated_at = EXCLUDED.updated_at").
 		Exec(ctx)
 	return err
-}
-
-func (r *repository) ListActiveByCartridge(ctx context.Context, db bun.IDB, cartridgeRef string) ([]*OAuthClient, error) {
-	var rows []*OAuthClient
-	err := db.NewSelect().
-		Model(&rows).
-		Where("cartridge_ref = ?", cartridgeRef).
-		Where("is_active").
-		Scan(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return rows, nil
 }
 
 func (r *repository) ListActiveManaged(ctx context.Context, db bun.IDB) ([]*OAuthClient, error) {
@@ -146,4 +131,26 @@ func (r *repository) MarkRemoved(ctx context.Context, db bun.IDB, id uuid.UUID, 
 		Where("id = ?", id).
 		Exec(ctx)
 	return err
+}
+
+// Roles tells the roles a client declares.
+type Roles struct {
+	repo     Repository
+	notFound error
+}
+
+// NewRoles returns a Roles that answers notFound for a client that is not
+// registered.
+func NewRoles(notFound error) Roles { return Roles{repo: NewRepository(), notFound: notFound} }
+
+// Roles returns what a person may be in the client.
+func (r Roles) Roles(ctx context.Context, db bun.IDB, tenantID uuid.UUID, clientID string) ([]string, error) {
+	c, err := r.repo.GetByClientID(ctx, db, tenantID, clientID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, r.notFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return c.Roles, nil
 }

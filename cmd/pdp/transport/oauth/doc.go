@@ -11,6 +11,8 @@
 //
 //	POST /token                              client_credentials grant
 //	POST /introspect                         RFC 7662 token introspection
+//	GET  /sign-ins/{sid}                     who a person signed in to a product is now
+//	DELETE /sign-ins/{sid}                   signs them out of the platform
 //	GET  /jwks.json                          public signing keys
 //	GET  /.well-known/openid-configuration   OIDC discovery
 //	GET  /.well-known/oauth-authorization-server  RFC 8414 metadata

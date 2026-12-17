@@ -19,6 +19,8 @@ One file per section. Each section has a `Default<X>()` and a
 | `postgres.go` | `Postgres` (DSN bits) | env → secret → default |
 | `rabbitmq.go` | `RabbitMQ` (broker URL + exchanges) | env → secret → default |
 | `cartridges.go` | `Cartridges` (provider + root) | `AURELION_CARTRIDGES_ROOT` → secret `cartridges` → default `../cartridges` |
+| `itsm.go` | `ITSM` (who keeps the incidents) | secret `itsm` → default: the backplane itself |
+| `workflows.go` | `Workflows` (the secrets a workflow's file names) | secret `workflows` → default: none |
 
 ## Contracts
 

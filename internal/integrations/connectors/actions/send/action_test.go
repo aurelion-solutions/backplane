@@ -13,7 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/registry"
+	"github.com/aurelion-solutions/backplane/internal/core/workflows/registry"
 	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/tasks"
 )
 
@@ -59,7 +59,7 @@ var estate = catalog{
 	"jira":  {"jira"},
 }
 
-var run = registry.ActionContext{Ctx: context.Background(), PipelineRunID: uuid.MustParse("019b0000-0000-7000-8000-000000000001")}
+var run = registry.ActionContext{Ctx: context.Background(), RunID: uuid.MustParse("019b0000-0000-7000-8000-000000000001")}
 
 func TestEveryApplicationWithTheTagsGetsATaskUnderTheRunsID(t *testing.T) {
 	out := &outbox{to: map[string]string{"web01": "linux.msk-1", "web02": "linux.msk-2"}}
@@ -71,7 +71,7 @@ func TestEveryApplicationWithTheTagsGetsATaskUnderTheRunsID(t *testing.T) {
 		t.Fatalf("result %+v", res)
 	}
 	for _, req := range out.sent {
-		if req.Operation != "collect" || req.CorrelationID != run.PipelineRunID.String() || req.Connector != "" || len(req.Tags) != 0 {
+		if req.Operation != "collect" || req.CorrelationID != run.RunID.String() || req.Connector != "" || len(req.Tags) != 0 {
 			t.Fatalf("sent %+v", req)
 		}
 	}

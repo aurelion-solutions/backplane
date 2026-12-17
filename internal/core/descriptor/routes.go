@@ -14,7 +14,7 @@ import (
 )
 
 // RenderRequest is the body of POST
-// /cartridges/{id}/apps/{app_id}/descriptor.
+// /cartridges/{id}/app/descriptor.
 //
 // Principal is bound to `.Principal` in templates. Application
 // overrides the cartridge manifest's `config:` block when set —
@@ -37,25 +37,21 @@ type RenderResponse struct {
 // cartridges package — descriptor already imports cartridges, so the
 // HTTP surface that bridges them lives here.
 func RegisterRoutes(g *echo.Group, provider cartridges.Provider) {
-	g.POST("/cartridges/:id/apps/:app_id/descriptor", renderHandler(provider))
+	g.POST("/cartridges/:id/app/descriptor", renderHandler(provider))
 }
 
 func renderHandler(p cartridges.Provider) echo.HandlerFunc {
 	return func(c echo.Context) error {
-		ref := cartridges.Ref{ID: c.Param("id")}
-		appID := c.Param("app_id")
-
-		apps, err := p.Apps(ref)
+		app, err := p.App(cartridges.Ref{ID: c.Param("id")})
 		if err != nil {
 			if errors.Is(err, cartridges.ErrNotFound) {
 				return c.JSON(http.StatusNotFound, errorBody(err))
 			}
 			return c.JSON(http.StatusInternalServerError, errorBody(err))
 		}
-		app, ok := apps[appID]
-		if !ok {
+		if app == nil {
 			return c.JSON(http.StatusNotFound,
-				errorBody(errors.New("app cartridge not found")))
+				errorBody(errors.New("the cartridge does not say how an application's accounts are made")))
 		}
 
 		var req RenderRequest
@@ -67,7 +63,7 @@ func renderHandler(p cartridges.Provider) echo.HandlerFunc {
 				errorBody(errors.New("target_state is required")))
 		}
 
-		r, err := NewRenderer(app, nil)
+		r, err := NewRenderer(*app, nil)
 		if err != nil {
 			return c.JSON(http.StatusInternalServerError, errorBody(err))
 		}

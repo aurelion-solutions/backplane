@@ -13,8 +13,7 @@ import (
 // Constructor builds a Sink. Provider registrations supply one of these.
 type Constructor func() (Sink, error)
 
-// Factory is a registry of named Sink constructors. Mirrors
-// kernel's LogSinkFactory: providers register at composition time,
+// Factory is a registry of named Sink constructors: providers register at composition time,
 // the runtime resolves one Sink by name from settings.
 //
 // Safe for concurrent use.

@@ -7,6 +7,8 @@ package inventory_ingest
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,7 +75,7 @@ func NewService(d Deps) *Service {
 //  2. Hash each record (canonical JSON sha256).
 //  3. Ask the lake which external_ids are new or whose hash changed.
 //  4. Build the lake-row shape (external_id + meta + payload) only
-//     for the new+changed subset.
+//     for the new+changed subset, or for all with WriteUnchanged.
 //  5. Write that subset as one lake batch — or skip the write if
 //     nothing changed.
 //  6. Insert the audit row and emit inventory.ingest.batch_received.
@@ -135,6 +137,22 @@ func (s *Service) Process(ctx context.Context, req Request) (*Result, error) {
 	for _, id := range verdict.ChangedIDs {
 		h := byExternalID[id]
 		toWrite = append(toWrite, lakeRow(id, h.hash, h.record, committedAt, cid))
+	}
+
+	if req.WriteUnchanged {
+		written := make(map[string]struct{}, len(toWrite))
+		for _, id := range verdict.NewIDs {
+			written[id] = struct{}{}
+		}
+		for _, id := range verdict.ChangedIDs {
+			written[id] = struct{}{}
+		}
+		for _, id := range slices.Sorted(maps.Keys(byExternalID)) {
+			if _, ok := written[id]; !ok {
+				h := byExternalID[id]
+				toWrite = append(toWrite, lakeRow(id, h.hash, h.record, committedAt, cid))
+			}
+		}
 	}
 
 	// Step 5: write lake (or skip).

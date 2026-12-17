@@ -108,7 +108,7 @@ func magicStartHandler(deps Deps) echo.HandlerFunc {
 		if err := c.Bind(&req); err != nil {
 			return c.JSON(http.StatusBadRequest, errorBody{Error: "invalid_request"})
 		}
-		if err := deps.MagicLink.Start(c.Request().Context(), deps.DefaultTenant, req.Email); err != nil {
+		if err := deps.MagicLink.Start(c.Request().Context(), deps.DefaultTenant, req.Email, req.ReturnTo); err != nil {
 			return c.JSON(http.StatusInternalServerError, errorBody{Error: "server_error"})
 		}
 		// Same response whether or not the email exists.
@@ -156,7 +156,7 @@ func loginHandler(deps Deps) echo.HandlerFunc {
 			// Every first-factor failure collapses to one response — no
 			// oracle for which part was wrong. The attempt (including the
 			// submitted username, real or not) is still recorded.
-			recordAttempt(c, deps, req.Username, OutcomeFailed, methodPassword)
+			recordAttempt(c, deps, uuid.Nil, req.Username, OutcomeFailed, methodPassword)
 			return c.JSON(http.StatusUnauthorized, errorBody{Error: "invalid_credentials"})
 		}
 
@@ -213,7 +213,7 @@ func mfaLoginHandler(deps Deps) echo.HandlerFunc {
 		if verr := deps.MFA.Verify(c.Request().Context(), claims.TenantID, claims.SubjectID, req.Code); verr != nil {
 			// A wrong code after a correct password is the signal a sign-in
 			// log exists to catch — record it (the password was right).
-			recordAttempt(c, deps, claims.Username, OutcomeFailed, methodTOTP)
+			recordAttempt(c, deps, uuid.Nil, claims.Username, OutcomeFailed, methodTOTP)
 			return c.JSON(http.StatusUnauthorized, errorBody{Error: "invalid_code"})
 		}
 		clearPendingCookie(c, deps)
@@ -245,10 +245,15 @@ func issueSession(c echo.Context, deps Deps, sub sessionSubject, rememberMe bool
 		Username:   sub.Username,
 		RememberMe: rememberMe,
 	})
+	if errors.Is(err, auth_session.ErrSubjectRefused) {
+		// Whatever the factor proved, a suspended person does not get in.
+		recordAttempt(c, deps, uuid.Nil, sub.Username, OutcomeFailed, method)
+		return c.JSON(http.StatusUnauthorized, errorBody{Error: "invalid_credentials"})
+	}
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, errorBody{Error: "server_error"})
 	}
-	recordAttempt(c, deps, sub.Username, OutcomeSuccess, method)
+	recordAttempt(c, deps, sub.SubjectID, sub.Username, OutcomeSuccess, method)
 	setSessionCookie(c, deps, iss.Token, iss.Session)
 	return c.JSON(http.StatusOK, sessionBody{
 		User: userBody{
@@ -263,12 +268,13 @@ func issueSession(c echo.Context, deps Deps, sub sessionSubject, rememberMe bool
 // recordAttempt writes a sign-in-log row. Best-effort: a recording
 // failure never affects the login response, and a nil recorder is a
 // no-op.
-func recordAttempt(c echo.Context, deps Deps, username, outcome, method string) {
+func recordAttempt(c echo.Context, deps Deps, subjectID uuid.UUID, username, outcome, method string) {
 	if deps.Recorder == nil {
 		return
 	}
 	_ = deps.Recorder.Record(c.Request().Context(), SignInRecord{
 		TenantID:  deps.DefaultTenant,
+		SubjectID: subjectID,
 		Username:  username,
 		Method:    method,
 		Outcome:   outcome,
@@ -308,6 +314,7 @@ func sessionHandler(deps Deps) echo.HandlerFunc {
 			return c.JSON(http.StatusUnauthorized, errorBody{Error: code})
 		}
 		return c.JSON(http.StatusOK, sessionBody{
+			SID:        sess.ID.String(),
 			User:       userBody{Username: sess.Username},
 			ExpiresAt:  sess.ExpiresAt.Format(time.RFC3339),
 			LastSeenAt: sess.LastSeenAt.Format(time.RFC3339),

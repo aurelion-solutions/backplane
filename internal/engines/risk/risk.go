@@ -29,20 +29,22 @@ type Scored struct {
 
 // Input is the minimal attribute set the scorer reads. It is deliberately
 // flat — the assess action fills it from the account row and the
-// finding's severity/kind.
+// finding's severity, and from the rule's manifest. What a kind of finding
+// is worth is the cartridge's to say: the scorer knows none of them.
 type Input struct {
 	Severity   string // finding/policy severity: critical|high|medium|low
-	Kind       string // finding kind, e.g. terminated_access
 	Privileged bool
 	MFAEnabled bool
 	Active     bool
+	// Rule is what the rule behind the finding adds, as its cartridge says.
+	Rule []Factor
 }
 
 const maxScore = 100
 
 // Score computes the factor-decomposed priority for one finding.
 func Score(in Input) Scored {
-	factors := make([]Factor, 0, 5)
+	factors := make([]Factor, 0, 4+len(in.Rule))
 	add := func(name string, pts int) {
 		if pts != 0 {
 			factors = append(factors, Factor{Name: name, Points: pts})
@@ -70,15 +72,8 @@ func Score(in Input) Scored {
 		add("inactive_account_with_access", 18)
 	}
 
-	// Lifecycle kinds amplify: standing access on a departed or
-	// unmanaged identity is the highest-signal posture risk.
-	switch in.Kind {
-	case "terminated_access":
-		add("terminated_subject", 20)
-	case "orphaned_access":
-		add("orphaned_subject", 12)
-	case "dormant_privileged_access":
-		add("dormant_privilege", 15)
+	for _, f := range in.Rule {
+		add(f.Name, f.Points)
 	}
 
 	total := 0

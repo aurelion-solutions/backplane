@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 )
 
@@ -52,7 +53,7 @@ func passkeyFinishHandler(deps Deps) echo.HandlerFunc {
 		}
 		sub, err := deps.Passkey.FinishLogin(c.Request().Context(), cookie.Value, body)
 		if err != nil {
-			recordAttempt(c, deps, "", OutcomeFailed, methodPasskey)
+			recordAttempt(c, deps, uuid.Nil, "", OutcomeFailed, methodPasskey)
 			return c.JSON(http.StatusUnauthorized, errorBody{Error: "invalid_passkey"})
 		}
 		return issueSession(c, deps, sessionSubject{

@@ -26,9 +26,9 @@ type perPolicyOutput struct {
 //   - Neither → default deny.
 //
 // Reasons list includes every applicable policy with its effect; the
-// first kernel Reason's RuleID (typically the cartridge policy id)
+// first Reason's RuleID (typically the cartridge policy id)
 // lands in ReasonItem.Reason for quick eyeball. AuthZen obligations
-// are not part of the kernel rule contract — Response.Context.Obligations
+// are not part of the rule contract — Response.Context.Obligations
 // stays empty here; if a transport wants to surface them, it does so by
 // extracting structured signals from Decision.Signals (which is
 // polymorphic `[]any` and can carry `{"kind": "obligation", ...}`

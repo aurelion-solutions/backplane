@@ -62,6 +62,8 @@ func (s *Store) All() []Entry {
 // to anything" by default). Facets are opaque strings — semantics like
 // "geo:eu vs geo:DE" are the caller's responsibility (the caller can
 // supply both when DE is in EU).
+//
+// A policy that gives access judges nothing and is never among them.
 func (s *Store) SelectByFacets(facets []string) []Entry {
 	all := s.All()
 	if len(all) == 0 {
@@ -73,7 +75,7 @@ func (s *Store) SelectByFacets(facets []string) []Entry {
 	}
 	out := make([]Entry, 0, len(all))
 	for _, e := range all {
-		if tagsSubset(e.Manifest.Tags, facetSet) {
+		if e.Manifest.Gives == "" && tagsSubset(e.Manifest.Tags, facetSet) {
 			out = append(out, e)
 		}
 	}

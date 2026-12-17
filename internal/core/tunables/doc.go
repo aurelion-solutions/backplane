@@ -8,8 +8,8 @@
 //
 //   - core/config.Settings — immutable bootstrap/infra config, built once
 //     per process from the secret manager; changing it means a restart.
-//   - core/policies, core/pipelines — declarative *rules* mirrored from
-//     cartridges and hot-reloaded.
+//   - core/policies, core/workflows — declarative *rules* and processes
+//     read from cartridges and hot-reloaded.
 //   - tunables (this package) — declarative *settings*: session timeouts,
 //     remember-me, browser-binding mode, token TTLs. Operator-tunable,
 //     hot-reloaded, but still git-sourced (IaC/CaC).

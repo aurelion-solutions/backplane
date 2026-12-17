@@ -17,6 +17,6 @@
 // Identity is (assessment_run_id, cartridge_id, rule_id, target_type,
 // target_ref); re-emission within the same run upserts rather than
 // duplicating. Deriving an evidence_gap Finding from a not_evaluable
-// outcome is the orchestrator's job (the policy-assessment action),
+// outcome is the policy-assessment action's job,
 // not this slice — PEO stays free of a sibling findings dependency.
 package policy_evaluation_outcomes

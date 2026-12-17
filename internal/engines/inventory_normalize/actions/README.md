@@ -1,7 +1,7 @@
 # inventory_normalize.actions
 
 One sub-package per `dataset_type` understood by the normalize
-engine. Each is an orchestrator-registerable action that reads the
+engine. Each is a workflow action that reads the
 lake batch produced by `inventory_ingest` and projects it into the
 relevant inventory tables.
 

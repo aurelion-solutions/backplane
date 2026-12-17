@@ -46,8 +46,8 @@ the same translation in their own `buildFacts`.
   `internal/engines/policy_assessment/`. PDP is just one caller.
 - **Not the only caller.** `cmd/worker` calls the same engine for
   scan-budget mechanisms (`sod`, batch `risk_scoring`, etc.).
-- **Not a queue consumer for orchestrated work.** Pipeline runs live
-  in `cmd/worker`. PDP is request/response only.
+- **Not a worker.** The steps of workflows are carried out by
+  `cmd/worker`. PDP is request/response only.
 - **Not a persistence layer.** The AuthZ path never opens a database
   connection; sign-in and the OAuth server read and write their own
   rows (clients, sessions, factors, authorization codes) through the
@@ -66,7 +66,7 @@ the same translation in their own `buildFacts`.
   (`client_credentials`, `authorization_code` with PKCE),
   `/introspect`, `/jwks.json`, discovery. Clients come from config as
   code (cartridge `clients/*.yaml`, synced by `core/oauth_clients`).
-- **Keys.** `oauth.signing_key_pem` / `signing_key_id` sign tokens;
+- **Keys.** `oauth.signing_key_pem` signs tokens, its thumbprint the `kid`;
   `mfa.encryption_key_b64` seals second factors. Without them pdp
   makes ephemeral keys and logs a warning: tokens and enrolled
   factors then do not survive a restart.
@@ -88,13 +88,13 @@ the same translation in their own `buildFacts`.
   Different cost curves, different replica counts.
 - **Failure isolation.** A misbehaving mechanism handler that pegs
   CPU on PDP does not take down inventory ingestion or the
-  orchestrator.
+  workflows.
 
 ## Why not also splitting beat into its own cmd
 
-`beat` is already multi-replica-safe inside `backplane` —
-`pg_try_advisory_lock` per tick, plus session-level
-`pg_advisory_lock` for the matcher. N backplane replicas already
-work behind a load balancer. Splitting beat would solve a non-problem
+The beat of the workflows is already multi-replica-safe inside
+`backplane`: a schedule is fired under its row, and every change of a
+run holds the run's row. N backplane replicas already work behind a load
+balancer. Splitting beat would solve a non-problem
 and add a failure mode (a separate process whose absence silently
 stalls scheduled work).

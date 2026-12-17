@@ -33,7 +33,7 @@ func NewService(sink DirectorySink, cartridges CartridgeWriter, secrets SecretWr
 // Import creates a directory user for every Payload user not already present
 // (idempotent by username), generates cartridge scaffolding for every usable
 // client, and reports what it did. provider names the source product (for the
-// report and the cartridge bundle).
+// report and the customer clients land under).
 func (s *Service) Import(ctx context.Context, tenantID uuid.UUID, provider string, p *Payload) (*ImportReport, error) {
 	report := &ImportReport{
 		Provider:    provider,
@@ -87,7 +87,7 @@ func statusFor(enabled, hasPassword bool) string {
 }
 
 // importClients generates a config-as-code cartridge manifest for every client
-// carrying a usable grant, writing the YAML into the bundle and a confidential
+// carrying a usable grant, writing the YAML among the customer's cartridges and a confidential
 // client's secret into the secret manager (never into git). Clients with no
 // grant are skipped. A nil cartridge writer disables import entirely.
 func (s *Service) importClients(provider string, p *Payload, report *ImportReport) {
@@ -95,9 +95,9 @@ func (s *Service) importClients(provider string, p *Payload, report *ImportRepor
 		report.ClientsSkipped = len(p.Clients)
 		return
 	}
-	bundle := bundleName(provider, p.Group)
+	customer := customerName(provider, p.Group)
 	for _, c := range p.Clients {
-		manifest, secret, ok := manifestFor(c, bundle)
+		manifest, secret, ok := manifestFor(c, customer)
 		if !ok {
 			report.ClientsSkipped++
 			continue
@@ -115,21 +115,21 @@ func (s *Service) importClients(provider string, p *Payload, report *ImportRepor
 			report.ClientsSkipped++
 			continue
 		}
-		if s.cartridges.WriteClient(bundle, manifest.ClientID, string(out)) != nil {
+		if s.cartridges.WriteClient(customer, manifest.ClientID, string(out)) != nil {
 			report.ClientsSkipped++
 			continue
 		}
 		report.ClientsImported++
 	}
 	if report.ClientsImported > 0 {
-		report.Bundle = bundle
+		report.Customer = customer
 	}
 }
 
 // manifestFor turns a neutral client into a cartridge manifest. Returns
 // ok=false when the client carries no grant. For a confidential client,
 // secret is the plaintext to stash in the secret manager.
-func manifestFor(c ImportClient, bundle string) (cartridges.ClientManifest, string, bool) {
+func manifestFor(c ImportClient, customer string) (cartridges.ClientManifest, string, bool) {
 	if len(c.GrantTypes) == 0 {
 		return cartridges.ClientManifest{}, "", false
 	}
@@ -145,20 +145,20 @@ func manifestFor(c ImportClient, bundle string) (cartridges.ClientManifest, stri
 		return m, "", true
 	}
 	m.Type = typeConfidential
-	m.SecretRef = secretRef(bundle, c.ClientID)
+	m.SecretRef = secretRef(customer, c.ClientID)
 	return m, c.Secret, true
 }
 
 // secretRef is the deterministic secret-manager key for a confidential
 // client's secret. Stable so a re-import overwrites the same key.
-func secretRef(bundle, clientID string) string {
-	return "oauth_client_" + slug(bundle) + "_" + slug(clientID) + "_secret"
+func secretRef(customer, clientID string) string {
+	return "oauth_client_" + slug(customer) + "_" + slug(clientID) + "_secret"
 }
 
-// bundleName is the cartridge bundle a source's clients land in:
+// customerName is the customer a source's clients land under:
 // "<provider>-<group>" (e.g. "keycloak-acme"), or "<provider>-import" when the
 // payload carries no group.
-func bundleName(provider, group string) string {
+func customerName(provider, group string) string {
 	g := slug(group)
 	if g == "" {
 		return slug(provider) + "-import"

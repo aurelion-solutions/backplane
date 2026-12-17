@@ -23,7 +23,7 @@ func init() {
 			// digest, not bcrypt); empty for public clients.
 			//
 			// Schema only — no seed. Demo clients are declared as
-			// config-as-code in cartridges/glyph/clients/*.yaml and mirrored
+			// config-as-code in the cartridges' client.yaml files and mirrored
 			// to this table by core/oauth_clients sync, never seeded here.
 			_, err := db.ExecContext(ctx, `
 				CREATE TABLE IF NOT EXISTS oauth_clients (

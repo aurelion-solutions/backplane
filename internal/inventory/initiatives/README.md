@@ -15,6 +15,10 @@ Multiple **active** initiatives may coexist for the same target —
 access ⇐ any single active justification. No partial unique index
 enforces "one active row per target".
 
+`state` is what the account is to be while the initiative stands: `active`,
+or `blocked`, kept and shut. `Wanted` folds all of a principal's initiatives
+for one application into one answer: one that wants it active is enough.
+
 ## Validity window
 
 `valid_from` and `valid_until` carry the **planned** window during
@@ -66,13 +70,9 @@ The `kind` column carries one of:
 | Value | Meaning |
 |---|---|
 | `inheritance`  | Derived from a structural attachment of the principal — org-unit membership today, project membership later. The specific source goes into `justification`. |
+| `birthright`   | A rule gives it to everyone like the principal. |
+| `grace`        | A rule lets the principal keep what it has for a while. It makes no account and opens none that is blocked. |
 | `requested`    | Created through an approval workflow at the principal's request. |
 | `delegated`    | Issued by another principal acting on the subject's behalf. The delegator goes into `justification`. |
 
-Grace-period extensions are **not** a separate kind. They are
-expressed as a follow-up initiative (of the original kind) with a
-bounded `valid_until`, or as an existing row's `valid_until` being
-pushed out.
-
-The list is intentionally short and closed. New kinds require a
-design discussion — adding them ad-hoc breaks the audit story.
+A rule of a cartridge names the kind of what it gives.

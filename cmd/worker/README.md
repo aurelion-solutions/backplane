@@ -1,57 +1,55 @@
 # worker
 
-Stand-alone orchestrator runner. Claims pending pipeline runs from
-Postgres via `SELECT ... FOR UPDATE SKIP LOCKED`, executes their
-steps through the in-process action registry, and writes status
-back through `orchestrator.Service`.
+Carries out the steps of [workflows](../../internal/core/workflows/README.md)
+that call the backplane's own actions. It takes a step that waits, does
+it, and keeps the answer. It starts no run and reads no workflow files.
 
 ## What this binary IS
 
-- The execution path for every pipeline step. `cmd/backplane`
-  schedules and matches; `cmd/worker` runs.
-- The home of every action handler that touches PG. Engines
-  register their handlers here at composition time; the registry
-  validates args (JSON Schema) and dispatches with the
-  `ActionContext` the step needs.
-- Horizontally scalable. Run N processes; each opens E executor
-  slots. Slots compete for the same pending queue — at-most-once
-  delivery is enforced by `SKIP LOCKED` plus the status-guarded
-  UPDATE inside `Service.ClaimPendingRun`.
-- A producer of domain envelopes. The runner threads an
-  `events.Sink` (`au.events` exchange) into every
-  `ActionContext`. Handlers that emit envelopes — engine actions and
-  `noop.emit` — publish through it.
+- The composition root of every backplane action a workflow may call.
+  Each is registered in `main.go`; at start the worker writes the list
+  to `workflow_actions`, so the backplane knows what a step may call.
+- Horizontally scalable. Run N processes; each carries out up to
+  `AURELION_WORKER_SLOTS` steps at once. They share one line of steps,
+  and `SELECT … FOR UPDATE SKIP LOCKED` gives a step to one of them.
+- A producer of events. Actions publish to `au.events` through
+  `ActionContext.Events`. The answer to a run's last step ends the run,
+  so the worker also tells its end (`workflow.run.*`).
 
 ## What this binary IS NOT
 
-- An HTTP server. Operator access goes through `cmd/backplane`.
-- A scheduler. The schedule loop (`core/orchestrator/beat`) lives
-  in `cmd/backplane`.
+- An HTTP server. Operators use `cmd/backplane`.
+- A scheduler, or a listener for events. Both are in `cmd/backplane`.
+- The worker of a product's actions. A product carries out its own and
+  asks the backplane for work over HTTP.
 - A queue consumer for ingest or AuthZ traffic. Those are
-  `cmd/ingester` and `cmd/pdp` respectively.
+  `cmd/ingester` and `cmd/pdp`.
 
-## Slot lifecycle
+## When a worker dies
 
-Each slot registers itself in `worker_slots` with a heartbeat-ed row
-keyed by `(host, pid, slot_index)`. The reclaim sweep in backplane
-re-queues steps whose slot stopped heartbeating beyond the configured
-threshold — a hard crash takes seconds to recover, not until the
-next schedule firing.
+A worker says every 15 seconds that it is there, and the same of each
+step it has. A step not heard of for a minute is taken from it: a
+repeatable action is handed out again, any other has failed.
 
-## Required env
+Told to stop, it takes no more steps and gives those under way a minute
+to finish.
+
+## Environment
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `AURELION_WORKER_SLOTS` | no | `4` | Executor slots per process. Bump on big boxes; cap by PG pool size. |
-| `AURELION_WORKER_TAGS` | no | empty | Comma-separated tag list. Steps with a `worker_tag` requirement only claim against a worker carrying that tag. Empty means "every untagged step". |
+| `AURELION_WORKER_SLOTS` | no | `4` | Steps at once. Keep it under the PG pool size. |
+| `AURELION_WORKER_TAGS` | no | empty | The worker's labels, comma-separated, e.g. `mail,site=fra-1`. A step with `worker: site=fra-1` goes only to a worker with that label; a step without one goes to any. |
 | `AURELION_SECRET_PROVIDER` | yes | — | Secret backend selector. |
 | `AURELION_SECRETS_FILE` | for `file` | — | File-backend path. |
 
-PG DSN, MQ URL, cartridge root come from the secret manager.
+The rest comes from the secret manager, the same settings the backplane
+reads. Besides the PG DSN, the MQ URL and the cartridge root, the worker
+needs:
 
-## Composition
-
-Engines self-register their actions in this process's `main.go`. The
-worker is the single composition root for every action — there is no
-"AuthZ-only worker" or "ingest-only worker" today; one binary
-carries them all and lets the orchestrator route by step tag.
+| Section | For |
+|---|---|
+| `mail` | `mail.send` |
+| `itsm` | `incidents.*`, when another system keeps the incidents |
+| `workflows.secrets` | `${secrets.X}` in the args of `http.request` |
+| `connectors.signing_key_b64` | `connectors.send`; without it the step fails and says so |

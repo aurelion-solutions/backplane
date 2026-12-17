@@ -46,7 +46,7 @@ func TestResolve_DefaultsOnly(t *testing.T) {
 
 func TestResolve_OverrideDefault(t *testing.T) {
 	eff, err := Resolve(testRegistry(t), []Fragment{
-		frag("popular", map[string]map[string]any{
+		frag("platform", map[string]map[string]any{
 			"session": {"idle_timeout": "45m", "remember_me": true},
 		}),
 	})
@@ -58,8 +58,8 @@ func TestResolve_OverrideDefault(t *testing.T) {
 		t.Fatalf("idle_timeout = %v, want 45m", d)
 	}
 	v, _ := eff.lookup("session", "idle_timeout")
-	if v.Source != "cartridge:popular" {
-		t.Fatalf("source = %q, want cartridge:popular", v.Source)
+	if v.Source != "cartridge:platform" {
+		t.Fatalf("source = %q, want cartridge:platform", v.Source)
 	}
 	// untouched key keeps its default + default provenance
 	if rm, _ := eff.Bool("session", "remember_me"); !rm {

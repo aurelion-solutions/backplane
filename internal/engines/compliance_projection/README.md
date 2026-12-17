@@ -33,7 +33,7 @@ violations == 0 AND  gaps  > 0                                       → not_eva
 violations == 0 AND  gaps == 0 (evaluated)                           → covered
 ```
 
-- **violations** — baseline findings (`last_seen_run_id` = the run)
+- **violations** — baseline findings (those the run saw)
   whose `kind` the control flags as violating.
 - **evaluated** — at least one rule emitting one of the control's
   violating kinds produced any outcome this run (the population was

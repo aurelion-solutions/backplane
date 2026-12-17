@@ -2,17 +2,17 @@
 //
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package run is the orchestrator-side wrapper around
+// Package run is the workflow action around
 // access_generate.Engine.Recompute.
 //
-// Pipeline YAML uses it like this:
+// A workflow uses it like this:
 //
 //	steps:
 //	  - name: regenerate
 //	    engine: access_generate
 //	    action: run
 //	    args:
-//	      principal_id: "{{ event.principal_id }}"
+//	      principal_id: "${args.principal_id}"
 //	      # optional filters:
 //	      application_id: "..."
 //	      capability_id:  "..."

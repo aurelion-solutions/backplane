@@ -3,8 +3,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Package postgres builds a *bun.DB bound to a pgdriver connection
-// pool. Mirrors kernel's get_engine + get_session_factory: callers
-// receive one DB instance per process and share it.
+// pool. Callers receive one DB instance per process and share it.
 //
 // This package depends on nothing inside backplane (no config, no
 // domain). The caller composes a Config and passes it in.

@@ -14,7 +14,7 @@ type App struct {
 	CORSAllowOrigins []string `json:"cors_allow_origins"`
 }
 
-// DefaultApp matches kernel's AppSettings defaults.
+// DefaultApp is what App holds when the settings say nothing.
 func DefaultApp() App {
 	return App{
 		Debug:            false,

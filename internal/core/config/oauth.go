@@ -22,7 +22,7 @@ import (
 // Resolution priority:
 //  1. AURELION_OAUTH_ISSUER env var (issuer only)
 //  2. secret "oauth" → JSON {"issuer","jwks_url","access_token_ttl_seconds",
-//     "signing_key_pem","signing_key_id"}
+//     "signing_key_pem"}
 //  3. DefaultOAuth()
 //
 // SigningKeyPEM is an optional PKCS#8 / PKCS#1 RSA private key in PEM
@@ -34,7 +34,6 @@ type OAuth struct {
 	AccessTokenTTLSecs int    `json:"access_token_ttl_seconds"`
 	AuthCodeTTLSecs    int    `json:"auth_code_ttl_seconds"`
 	SigningKeyPEM      string `json:"signing_key_pem"`
-	SigningKeyID       string `json:"signing_key_id"`
 	// LoginURL is the human login UI the /authorize endpoint bounces an
 	// unauthenticated browser to (with ?return_to=). Defaults to Glyph's
 	// dev login page.
@@ -58,7 +57,6 @@ func DefaultOAuth() OAuth {
 		Issuer:             "http://localhost:3004",
 		AccessTokenTTLSecs: 3600,
 		AuthCodeTTLSecs:    60,
-		SigningKeyID:       "glyph-dev",
 		LoginURL:           "http://localhost:3004/login",
 		DisplayName:        "Aurelion Glyph",
 		JWKSURL:            "http://localhost:8100/jwks.json",

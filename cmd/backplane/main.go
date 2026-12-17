@@ -33,27 +33,22 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aurelion-solutions/backplane/cmd/internal/wiring"
 	"github.com/aurelion-solutions/backplane/internal/core/cartridges"
 	"github.com/aurelion-solutions/backplane/internal/core/config"
 	"github.com/aurelion-solutions/backplane/internal/core/descriptor"
 	"github.com/aurelion-solutions/backplane/internal/core/events"
 	"github.com/aurelion-solutions/backplane/internal/core/logger"
 	core_oauth_clients "github.com/aurelion-solutions/backplane/internal/core/oauth_clients"
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator"
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/actions/noop"
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/beat"
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/loader"
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/matcher"
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/registry"
-	core_pipelines "github.com/aurelion-solutions/backplane/internal/core/pipelines"
 	core_policies "github.com/aurelion-solutions/backplane/internal/core/policies"
 	"github.com/aurelion-solutions/backplane/internal/core/postgres"
 	"github.com/aurelion-solutions/backplane/internal/core/rabbitmq"
 	"github.com/aurelion-solutions/backplane/internal/core/tunables"
 	"github.com/aurelion-solutions/backplane/internal/core/webserver"
-	"github.com/aurelion-solutions/backplane/internal/engines/access_generate"
-	access_generate_run "github.com/aurelion-solutions/backplane/internal/engines/access_generate/actions/run"
+	"github.com/aurelion-solutions/backplane/internal/core/workflows"
+	"github.com/aurelion-solutions/backplane/internal/core/workflows/registry"
 	"github.com/aurelion-solutions/backplane/internal/engines/auth_oauth"
+	"github.com/aurelion-solutions/backplane/internal/engines/auth_password"
 	"github.com/aurelion-solutions/backplane/internal/engines/auth_session"
 	"github.com/aurelion-solutions/backplane/internal/engines/compliance_projection"
 	"github.com/aurelion-solutions/backplane/internal/engines/finding_explanation"
@@ -65,20 +60,17 @@ import (
 	normalize_access_grant "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/access_grant_record"
 	normalize_account "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/account"
 	normalize_employee "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/employee"
-	normalize_estate "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/estate"
 	normalize_orgunit "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/orgunit"
 	normalize_person "github.com/aurelion-solutions/backplane/internal/engines/inventory_normalize/actions/person"
 	"github.com/aurelion-solutions/backplane/internal/integrations/applications"
 	"github.com/aurelion-solutions/backplane/internal/integrations/connectors"
-	connector_keepfiles "github.com/aurelion-solutions/backplane/internal/integrations/connectors/actions/keepfiles"
-	connector_send "github.com/aurelion-solutions/backplane/internal/integrations/connectors/actions/send"
 	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/files"
 	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/packages"
 	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/tasks"
 	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/wire"
+	"github.com/aurelion-solutions/backplane/internal/inventory/access_plans"
 	"github.com/aurelion-solutions/backplane/internal/inventory/access_profile"
 	"github.com/aurelion-solutions/backplane/internal/inventory/accounts"
-	"github.com/aurelion-solutions/backplane/internal/inventory/capabilities"
 	"github.com/aurelion-solutions/backplane/internal/inventory/capability_grants"
 	"github.com/aurelion-solutions/backplane/internal/inventory/capability_mappings"
 	"github.com/aurelion-solutions/backplane/internal/inventory/consent"
@@ -91,11 +83,10 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/inventory/estate"
 	"github.com/aurelion-solutions/backplane/internal/inventory/evidence_chain"
 	"github.com/aurelion-solutions/backplane/internal/inventory/findings"
-	"github.com/aurelion-solutions/backplane/internal/inventory/initiatives"
+	"github.com/aurelion-solutions/backplane/internal/inventory/incidents"
 	"github.com/aurelion-solutions/backplane/internal/inventory/oauth_clients"
 	"github.com/aurelion-solutions/backplane/internal/inventory/org_units"
 	"github.com/aurelion-solutions/backplane/internal/inventory/persons"
-	inv_pipelines "github.com/aurelion-solutions/backplane/internal/inventory/pipelines"
 	inv_policies "github.com/aurelion-solutions/backplane/internal/inventory/policies"
 	"github.com/aurelion-solutions/backplane/internal/inventory/policy_assessment_runs"
 	"github.com/aurelion-solutions/backplane/internal/inventory/policy_evaluation_outcomes"
@@ -104,6 +95,7 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/inventory/sessions"
 	"github.com/aurelion-solutions/backplane/internal/inventory/shared"
 	"github.com/aurelion-solutions/backplane/internal/inventory/sign_in_attempts"
+	"github.com/aurelion-solutions/backplane/internal/inventory/teams"
 	"github.com/aurelion-solutions/backplane/internal/inventory/workload_lineage"
 	"github.com/aurelion-solutions/backplane/internal/inventory/workloads"
 	"github.com/aurelion-solutions/backplane/internal/platform/llm"
@@ -113,6 +105,7 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/transports/ingest_mq"
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
+	"github.com/labstack/echo/v4"
 	"github.com/uptrace/bun"
 )
 
@@ -265,42 +258,28 @@ func run(log *slog.Logger) error {
 		slog.String("root", settings.Cartridges.Root),
 	)
 
-	actionReg := registry.New()
-	noop.Register(actionReg)
-	normalize_account.Register(actionReg, normalize_account.Deps{
+	// The actions an import runs by itself, beside the request. What a
+	// workflow calls is the worker's.
+	importActions := registry.New()
+	normalize_account.Register(importActions, normalize_account.Deps{
 		Lake: st,
 		Repo: accounts.NewBunRepository(),
 	})
-	normalize_access_grant.Register(actionReg, normalize_access_grant.Deps{
+	normalize_access_grant.Register(importActions, normalize_access_grant.Deps{
 		Lake:     st,
 		Accounts: accounts.NewLookupBunRepository(),
 		Mappings: capability_mappings.NewBunRepository(),
 		Grants:   capability_grants.NewBunRepository(),
 	})
-	normalize_employee.Register(actionReg, normalize_employee.Deps{
+	normalize_employee.Register(importActions, normalize_employee.Deps{
 		Lake:     st,
 		Mappings: employee_provider_mappings.NewBunRepository(),
 		Persons:  persons.NewAttributeLookupBunRepository(),
 		OrgUnits: org_units.NewLookupBunRepository(),
 		Matches:  employment_record_matches.NewBunRepository(),
 	})
-	normalize_orgunit.Register(actionReg, normalize_orgunit.Deps{Lake: st})
-	normalize_person.Register(actionReg, normalize_person.Deps{Lake: st})
-	log.Info("action registry ready", slog.Int("actions", len(actionReg.All())))
-
-	// Action-ref validation is intentionally off while most engines
-	// still live in aurelion-kernel — flipping Actions to actionReg
-	// will be safe once the Go-side engine surface catches up.
-	pipelineLoader := &loader.Loader{Actions: nil}
-	catalog, err := orchestrator.LoadFromCartridges(cartridgesProvider, pipelineLoader, nil)
-	if err != nil {
-		return fmt.Errorf("orchestrator: load pipelines: %w", err)
-	}
-	log.Info("pipeline catalog loaded",
-		slog.Int("pipelines", len(catalog.All())),
-		slog.Any("cartridges", catalog.Sources()),
-	)
-
+	normalize_orgunit.Register(importActions, normalize_orgunit.Deps{Lake: st})
+	normalize_person.Register(importActions, normalize_person.Deps{Lake: st})
 	llf := llm.NewFactory()
 	llm.RegisterOpenAI(llf)
 	llm.RegisterAnthropic(llf)
@@ -357,11 +336,8 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("connector tasks service: %w", err)
 	}
-	connector_send.Register(actionReg, connector_send.Deps{Applications: applicationsCarrying{svc: appsSvc}, Tasks: taskSvc})
 	fileSvc := files.NewService(files.NewBunRepository(db), connRepo, nil)
-	connector_keepfiles.Register(actionReg, connector_keepfiles.Deps{Lake: st, Files: fileSvc})
 	estateSvc := estate.NewService(estate.NewBunRepository(), db, nil)
-	normalize_estate.Register(actionReg, normalize_estate.Deps{Tasks: tasks.NewBunRepository(db), Estate: estateSvc})
 	appsSvc.WithObjects(objectsAdapter{estate: estateSvc})
 
 	// Inventory --------------------------------------------------------
@@ -453,28 +429,6 @@ func run(log *slog.Logger) error {
 	taskSvc.Watch(discoverTaskWatcher{runs: discoverSvc})
 	go inventory_discover.RunSweeper(ctx, log.With(slog.String("component", "discover/sweeper")), discoverSvc)
 
-	// access_generate engine + run action -----------------------------
-	capabilitiesRepo := capabilities.NewBunRepository(db)
-	initiativesRepo := initiatives.NewBunRepository()
-	accessGenEngine, err := access_generate.New(access_generate.Deps{
-		Cartridges:   cartridgesProvider,
-		BundleRef:    cartridges.Ref{ID: "popular"},
-		Initiatives:  initiativesRepo,
-		Accounts:     accounts.NewBunRepository(),
-		Principals:   principalsRepo,
-		Employments:  empsRepo,
-		OrgUnits:     orgUnitsRepo,
-		Applications: appsRepo,
-		Capabilities: capabilitiesRepo,
-		DB:           db,
-		Events:       eventsSink,
-		Actor:        "engine:access_generate",
-	})
-	if err != nil {
-		return fmt.Errorf("access_generate engine: %w", err)
-	}
-	access_generate_run.Register(actionReg, access_generate_run.Deps{Engine: accessGenEngine})
-
 	// Connector heartbeat consumer goroutine.
 	hbChan, err := mq.Conn.Channel()
 	if err != nil {
@@ -553,59 +507,38 @@ func run(log *slog.Logger) error {
 		CORSAllowOrigins: settings.App.CORSAllowOrigins,
 	}, log)
 
-	orchSvc := orchestrator.NewService(orchestrator.NewBunRepository())
-
-	// Beat goroutine — periodic schedule firing + waiter timeout sweep.
-	// Multi-replica safety is enforced inside Tick via pg_try_advisory_lock,
-	// so it is safe to launch from every backplane process.
-	go func() {
-		b := beat.New(db, orchSvc, catalog, log.With(slog.String("component", "beat")))
-		if err := b.Loop(ctx); err != nil {
-			log.Error("beat loop terminated", slog.Any("err", err))
-		}
-	}()
-
-	// Matcher goroutine — RabbitMQ event consumer. Cluster-wide there
-	// is at most one active matcher; the rest become warm standbys via
-	// a session-level pg_advisory_lock on a dedicated PG connection.
-	matcherChan, err := mq.Conn.Channel()
+	// Workflows: what starts a run, and moves it on, is here; the steps are
+	// carried out by the worker and by the products.
+	workflowCatalog, err := workflows.NewCatalog(cartridgesProvider)
 	if err != nil {
-		return fmt.Errorf("matcher channel: %w", err)
+		return fmt.Errorf("workflows: %w", err)
 	}
-	defer func() { _ = matcherChan.Close() }()
+	workflowsLog := log.With(slog.String("component", "workflows"))
+	workflowCatalog.Report(workflowsLog)
+	go workflowCatalog.Watch(ctx, settings.Cartridges.Root, workflowsLog)
+	workflowsSvc := workflows.NewService(workflows.Deps{
+		Repo:    workflows.NewRepository(),
+		InTx:    workflows.InTx(directory_users.BunTx(db)),
+		Catalog: workflowCatalog,
+		Sink:    eventsSink,
+		Log:     workflowsLog,
+	})
+	go workflowsSvc.RunBeat(ctx)
+	workflowsChan, err := mq.Conn.Channel()
+	if err != nil {
+		return fmt.Errorf("workflows channel: %w", err)
+	}
+	defer func() { _ = workflowsChan.Close() }()
 	go func() {
-		mt := matcher.New(matcher.Config{
-			DB:             db,
-			Channel:        matcherChan,
-			Service:        orchSvc,
-			Catalog:        catalog,
-			Log:            log.With(slog.String("component", "matcher")),
-			EventsExchange: settings.RabbitMQ.EventsExchange,
-			MatcherQueue:   settings.RabbitMQ.MatcherQueue,
-		})
-		if err := mt.Loop(ctx); err != nil {
-			log.Error("matcher loop terminated", slog.Any("err", err))
+		err := workflowsSvc.Listen(ctx, workflowsChan, settings.RabbitMQ.EventsExchange, settings.RabbitMQ.WorkflowsQueue)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			workflowsLog.Error("events are not heard any more", slog.Any("err", err))
 		}
 	}()
-
-	// Cartridge mtime watcher — rebuilds the in-memory pipeline
-	// catalog when any cartridge YAML changes on disk. Backplane uses
-	// the catalog for beat schedule firing and matcher routing.
-	go orchestrator.RunCatalogWatcher(
-		ctx,
-		catalog,
-		cartridgesProvider,
-		pipelineLoader,
-		nil,
-		settings.Cartridges.Root,
-		cartridges.DefaultPollInterval,
-		log.With(slog.String("component", "catalog_watcher")),
-	)
 
 	// Cartridge → PG mirror sync loops. Cluster-wide singletons via
 	// pg_try_advisory_lock so every backplane replica can tick safely.
 	policiesRepo := inv_policies.NewBunRepository(db)
-	pipelinesRepo := inv_pipelines.NewBunRepository(db)
 	assessmentRunsRepo := policy_assessment_runs.NewBunRepository(db)
 	findingsRepo := findings.NewBunRepository(db)
 	policyOutcomesRepo := policy_evaluation_outcomes.NewBunRepository(db)
@@ -639,20 +572,8 @@ func run(log *slog.Logger) error {
 		}
 	}()
 
-	pipelinesSync := core_pipelines.New(core_pipelines.Deps{
-		Provider: cartridgesProvider,
-		Loader:   pipelineLoader,
-		Repo:     pipelinesRepo,
-		Log:      log.With(slog.String("component", "pipelines-sync")),
-	})
-	go func() {
-		if err := pipelinesSync.RunSyncLoop(ctx, db, core_pipelines.DefaultSyncInterval); err != nil {
-			log.Error("pipelines sync loop terminated", slog.Any("err", err))
-		}
-	}()
-
-	// OAuth clients declared as config-as-code (IaC/CaC): a bundle's
-	// clients/*.yaml mirrored to the oauth_clients table so the auth_oauth
+	// OAuth clients declared as config-as-code (IaC/CaC): a cartridge's
+	// client.yaml mirrored to the oauth_clients table so the auth_oauth
 	// engine can authenticate them, deactivated when they leave git.
 	oauthClientsSync := core_oauth_clients.New(core_oauth_clients.Deps{
 		Provider: cartridgesProvider,
@@ -700,7 +621,43 @@ func run(log *slog.Logger) error {
 	// Glyph auth admin read surfaces (management plane). Secret-stripping
 	// views; scoped to the dev tenant until per-tenant resolution lands.
 	oauth_clients.RegisterRoutes(apiV0, db, oauth_clients.NewRepository(), authAdminTenant)
-	directory_users.RegisterRoutes(apiV0, db, directory_users.NewRepository(), authAdminTenant)
+	peopleSvc := directory_users.NewService(directory_users.Deps{
+		Repo:         directory_users.NewRepository(),
+		InTx:         directory_users.BunTx(db),
+		Products:     oauth_clients.NewRoles(directory_users.ErrUnknownClient),
+		Sessions:     sessions.NewRepository(),
+		Sink:         eventsSink,
+		HashPassword: auth_password.HashPassword,
+		Log:          log,
+	})
+	directory_users.RegisterRoutes(apiV0, peopleSvc, authAdminTenant)
+	teamsSvc := teams.NewService(teams.Deps{
+		Repo: teams.NewRepository(),
+		InTx: teams.InTx(directory_users.BunTx(db)),
+		Sink: eventsSink,
+		Log:  log,
+	})
+	teams.RegisterRoutes(apiV0, teamsSvc, authAdminTenant)
+	outsideITSM, err := wiring.ITSM(settings.ITSM)
+	if err != nil {
+		return fmt.Errorf("itsm: %w", err)
+	}
+	incidentsSvc := incidents.NewService(incidents.Deps{
+		Repo:    incidents.NewRepository(),
+		InTx:    incidents.InTx(directory_users.BunTx(db)),
+		People:  peopleSvc,
+		Teams:   teamsSvc,
+		Outside: outsideITSM,
+		Sink:    eventsSink,
+		Log:     log,
+	})
+	access_plans.RegisterRoutes(apiV0, access_plans.NewService(access_plans.Deps{
+		Repo: access_plans.NewRepository(),
+		InTx: access_plans.InTx(directory_users.BunTx(db)),
+		Sink: eventsSink,
+	}))
+	incidents.RegisterRoutes(apiV0, incidentsSvc, authAdminTenant, incidentsCaller)
+	go incidentsSvc.RunSyncLoop(ctx, authAdminTenant)
 	importer.RegisterRoutes(apiV0,
 		importer.NewService(
 			importDirectoryAdapter{db: db, repo: directory_users.NewRepository()},
@@ -720,24 +677,21 @@ func run(log *slog.Logger) error {
 	})
 	auth_session.RegisterAdminRoutes(apiV0, authSessionSvc, authAdminTenant)
 	descriptor.RegisterRoutes(apiV0, cartridgesProvider)
-	orchestrator.RegisterDefinitionRoutes(apiV0, catalog, actionReg)
-	orchestrator.RegisterRunRoutes(apiV0, db, orchSvc, catalog)
-	orchestrator.RegisterWorkerRoutes(apiV0, db, orchSvc)
 	inv_policies.RegisterRoutes(apiV0, policiesRepo)
-	inv_pipelines.RegisterRoutes(apiV0, pipelinesRepo)
+	workflows.RegisterRoutes(apiV0, workflowsSvc, callingProduct)
 	policy_assessment_runs.RegisterRoutes(apiV0, assessmentRunsRepo)
 	findings.RegisterRoutes(apiV0, findingsRepo)
 	policy_evaluation_outcomes.RegisterRoutes(apiV0, policyOutcomesRepo)
 	evidence_chain.RegisterRoutes(apiV0, evidenceChainRepo)
 	compliance_projection.RegisterRoutes(apiV0, complianceProjectionSvc)
 	finding_explanation.RegisterRoutes(apiV0, findingExplanationSvc)
-	orchestrator.RegisterWellKnownRoutes(e, actionReg)
+	workflows.RegisterWellKnownRoutes(e, workflowsSvc)
 	applications.RegisterRoutes(apiV0, appsSvc, matchingAdapter{svc: connSvc},
 		applications.NewTargets(appsSvc, targetsAdapter{svc: connSvc}))
 	connectors.RegisterRoutes(apiV0, connSvc)
 	tasks.RegisterRoutes(apiV0, taskSvc)
 	files.RegisterRoutes(apiV0, fileSvc)
-	estate.RegisterRoutes(apiV0, estateSvc, appsSvc)
+	estate.RegisterRoutes(apiV0, estateSvc, appsSvc, callingProduct)
 	packages.RegisterRoutes(apiV0, pkgSvc)
 	persons.RegisterRoutes(apiV0, personsSvc)
 	accounts.RegisterRoutes(apiV0, db, accounts.NewBunRepository(), accounts.NewLookupBunRepository())
@@ -766,7 +720,7 @@ func run(log *slog.Logger) error {
 
 	importSvc, err := inventory_import.NewService(inventory_import.Deps{
 		Ingest:  ingestSvc,
-		Actions: actionReg,
+		Actions: importActions,
 		DB:      db,
 		Log:     log,
 	})
@@ -834,22 +788,6 @@ func (a applicationsForTasks) Open(ctx context.Context, ref string) (*tasks.Appl
 		return nil, err
 	}
 	return &tasks.Application{Code: app.Code, Tags: app.RequiredConnectorTags, Input: input, Active: app.IsActive}, nil
-}
-
-// applicationsCarrying names, for connectors.send, the applications in
-// service that carry every one of the tags.
-type applicationsCarrying struct{ svc *applications.Service }
-
-func (a applicationsCarrying) Carrying(ctx context.Context, tags []string) ([]string, error) {
-	apps, err := a.svc.Carrying(ctx, tags)
-	if err != nil {
-		return nil, err
-	}
-	codes := make([]string, 0, len(apps))
-	for _, app := range apps {
-		codes = append(codes, app.Code)
-	}
-	return codes, nil
 }
 
 // matchingAdapter bridges applications → connectors.
@@ -1444,7 +1382,7 @@ type importDirectoryAdapter struct {
 }
 
 func (a importDirectoryAdapter) Exists(ctx context.Context, tenantID uuid.UUID, username string) (bool, error) {
-	_, err := a.repo.GetByUsername(ctx, a.db, tenantID, username)
+	_, err := a.repo.GetByLogin(ctx, a.db, tenantID, username)
 	if err != nil {
 		if errors.Is(err, directory_users.ErrNotFound) {
 			return false, nil
@@ -1466,20 +1404,25 @@ func (a importDirectoryAdapter) Create(ctx context.Context, u *importer.Imported
 }
 
 // cartridgeClientWriter writes a generated client manifest into
-// <cartridges-root>/<bundle>/clients/<clientID>.yaml — config-as-code
-// scaffolding from an import. The operator reviews + commits the generated
-// files; the oauth_clients sync mirrors them to PG.
+// <cartridges-root>/clients/<customer>/apps/<clientID>/client.yaml —
+// config-as-code scaffolding from an import. The operator reviews the
+// generated files; the oauth_clients sync mirrors them to PG.
 type cartridgeClientWriter struct{ root string }
 
 var unsafeFileChars = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 
-func (w cartridgeClientWriter) WriteClient(bundle, clientID, yaml string) error {
-	dir := filepath.Join(w.root, unsafeFileChars.ReplaceAllString(bundle, "-"), "clients")
+func (w cartridgeClientWriter) WriteClient(customer, clientID, yaml string) error {
+	// Both name a folder, so neither may be "..", hidden or nothing.
+	folder := func(s string) string { return strings.Trim(unsafeFileChars.ReplaceAllString(s, "-"), ".-") }
+	customer, app := folder(customer), folder(clientID)
+	if customer == "" || app == "" {
+		return fmt.Errorf("client %q of %q makes no folder name", clientID, customer)
+	}
+	dir := filepath.Join(w.root, "clients", customer, "apps", app)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	name := unsafeFileChars.ReplaceAllString(clientID, "-") + ".yaml"
-	return os.WriteFile(filepath.Join(dir, name), []byte(yaml), 0o644)
+	return os.WriteFile(filepath.Join(dir, "client.yaml"), []byte(yaml), 0o644)
 }
 
 // secretWriter stores a confidential client's secret in the secret manager
@@ -1487,3 +1430,22 @@ func (w cartridgeClientWriter) WriteClient(bundle, clientID, yaml string) error 
 type secretWriter struct{ sm secretmanagers.Mutator }
 
 func (w secretWriter) PutSecret(ref, value string) error { return w.sm.Set(ref, value) }
+
+// callingProduct is the product whose token the request carries; empty
+// when it carries none.
+func callingProduct(c echo.Context) string {
+	claims, _ := c.Get(auth_oauth.ClaimsKey).(*auth_oauth.Claims)
+	if claims == nil {
+		return ""
+	}
+	return claims.ClientID
+}
+
+// incidentsCaller is the product whose token the request carries.
+func incidentsCaller(c echo.Context) incidents.Caller {
+	claims, _ := c.Get(auth_oauth.ClaimsKey).(*auth_oauth.Claims)
+	if claims == nil {
+		return incidents.Caller{}
+	}
+	return incidents.Caller{Product: claims.ClientID, Subject: claims.Subject}
+}

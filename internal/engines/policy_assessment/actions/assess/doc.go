@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Package assess is the policy_assessment.assess action — the
-// pipeline-runnable unit of work that evaluates the active policy
+// unit of work a workflow calls that evaluates the active policy
 // catalogue against the current inventory snapshot and persists
 // findings.
 //
@@ -15,8 +15,8 @@
 // re-run that produces the same finding for the same account+policy
 // reuses the existing row.
 //
-// The action is registered into the orchestrator action registry by
+// The action is registered into the action registry by
 // the worker composition root, exactly like inventory_normalize
-// actions. The pipeline cartridge owns the trigger (schedule / mq /
+// actions. The workflow owns the trigger (schedule / mq /
 // manual) and the args mapping.
 package assess

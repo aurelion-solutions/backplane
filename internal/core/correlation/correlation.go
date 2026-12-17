@@ -3,8 +3,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Package correlation carries the request-scoped correlation id across
-// goroutines through context.Context. Mirrors kernel's
-// src.core.context.correlation_id_var contract:
+// goroutines through context.Context:
 //
 //   - HTTP middleware reads X-Correlation-ID or generates a fresh UUID.
 //   - The value lives on the request context.
@@ -22,7 +21,7 @@ import (
 )
 
 // HeaderName is the canonical request/response header that carries the
-// correlation id. Same spelling as kernel's CorrelationIdMiddleware.
+// correlation id.
 const HeaderName = "X-Correlation-ID"
 
 type ctxKey int

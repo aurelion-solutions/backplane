@@ -21,7 +21,7 @@ const (
 )
 
 // Severity values for Finding.Severity. CHECK constraint on the DB
-// column enforces the same closed set. Matches the kernel RiskLevel.
+// column enforces the same closed set.
 const (
 	SeverityCritical = "critical"
 	SeverityHigh     = "high"
@@ -85,8 +85,9 @@ type Finding struct {
 	// moment of detection); LastSeenRunID is the most recent run that
 	// re-confirmed it. They diverge once a finding survives a re-run:
 	// idempotency reuses the existing row, advancing LastSeenRunID while
-	// AssessmentRunID stays pinned to first detection. Current-posture
-	// views filter on LastSeenRunID ("still present in the latest run").
+	// AssessmentRunID stays pinned to first detection. What each run saw
+	// is kept in finding_sightings (ListFilter.SeenInRunID): the latest
+	// run alone would not say it of the runs before.
 	AssessmentRunID uuid.UUID `bun:"assessment_run_id,notnull,type:uuid"            json:"assessment_run_id"`
 	LastSeenRunID   uuid.UUID `bun:"last_seen_run_id,notnull,type:uuid"             json:"last_seen_run_id"`
 	Kind            string    `bun:"kind,notnull"                                   json:"kind"`

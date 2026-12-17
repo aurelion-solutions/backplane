@@ -3,24 +3,26 @@
 The composition root for the main backplane service. Wires every
 infrastructure factory (secrets → config → logger → Postgres →
 RabbitMQ → events sink → storage → cartridges → inventory services)
-together, registers HTTP routes, starts the schedule beat and the MQ
-matcher, and serves on the configured address.
+together, registers HTTP routes, starts the beat of the workflows and
+their event listener, and serves on the configured address.
 
 ## What this binary IS
 
-- The single HTTP surface for **inventory + orchestrator**: every
+- The single HTTP surface for **inventory + workflows**: every
   `/api/v0/*` route is mounted here.
-- The single source of the schedule loop (`core/orchestrator/beat`)
-  and the MQ trigger consumer (`core/orchestrator/matcher`).
-- The PG mirror sync loops for `policies` and `pipelines` —
+- Where workflows are read, started and moved on
+  ([`core/workflows`](../../internal/core/workflows/README.md)): the
+  catalog of the cartridges' files, read again whenever one changes; the
+  beat (schedules, steps whose time is up, steps gone silent); the
+  listener for events on the queue `au.workflows`; the API that products'
+  workers ask for work.
+- The PG mirror sync loops for `policies` and OAuth clients —
   cartridges → DB.
-- The owner of the cartridge `Watcher` that feeds catalog reloads
-  to itself and to `cmd/worker` (worker re-reads from disk on its
-  own; backplane is what keeps the catalog row in PG honest).
 
 ## What this binary IS NOT
 
-- A pipeline runner. Step execution lives in `cmd/worker`.
+- What carries out the steps of workflows. `cmd/worker` does that for
+  the backplane's own actions, and each product for its own.
 - A lake writer. Ingest goes through `cmd/ingester`.
 - An AuthN/AuthZ PDP. That's `cmd/pdp`.
 
@@ -38,11 +40,11 @@ envvars
   → rabbitmq.Conn (+ exchange declarations)
   → events.Sink
   → storage.Factory
-  → cartridges.Provider (+ Watcher)
-  → orchestrator.Catalog (loaded from provider)
+  → cartridges.Provider
   → inventory + engine services
+  → workflows: catalog (+ Watcher), beat, event listener
+  → sync loops
   → webserver (echo) + route registration
-  → beat loop + matcher consumer + sync loops
   → Serve
 ```
 
@@ -58,8 +60,13 @@ out of the configured secret manager — see `core/config`.
 
 ## Multi-replica
 
-Safe to run N replicas behind a load balancer. The single-leader
-loops (`beat`, `policies` sync, `pipelines` sync, matcher
-consumer-leader role) are gated by `pg_try_advisory_lock`, so only
-one replica per loop ticks at any moment. Failover is implicit —
-whichever replica wins the lock on the next tick continues.
+Safe to run N replicas behind a load balancer.
+
+- Workflows have no leader. Every replica beats and listens: a schedule
+  is fired under its row in `workflow_fires`, so one replica starts the
+  run; the replicas share the events of one queue; every change of a run
+  holds the run's row.
+- The `policies` and OAuth clients sync loops are gated by
+  `pg_try_advisory_lock`, so one replica per loop ticks at any moment.
+  Failover is implicit — whichever replica wins the lock on the next
+  tick continues.

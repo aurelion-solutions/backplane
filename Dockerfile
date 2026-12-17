@@ -16,8 +16,8 @@ RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
 COPY ops ./ops
-RUN set -e; for d in cmd/*/; do \
-      c=$(basename "$d"); \
+RUN set -e; for f in cmd/*/main.go; do \
+      c=$(basename "$(dirname "$f")"); \
       CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o "/app/$c" "./cmd/$c"; \
     done; ls /app
 

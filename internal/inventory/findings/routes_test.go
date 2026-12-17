@@ -168,13 +168,13 @@ func TestList_FilteringByTriageFields(t *testing.T) {
 	priv := mkFinding(KindPrivilegedAccess, SeverityHigh, StatusOpen, nil)
 	priv.ApplicationID = &app
 	priv.Source = strp("okta")
-	priv.CartridgeRef = strp("ispm-core-identity-posture")
+	priv.CartridgeRef = strp("checks.identity")
 	priv.OwnerRef = strp("security-team@corp.example")
 	_ = repo.Insert(context.Background(), priv)
 
 	gap := mkFinding(KindEvidenceGap, SeverityMedium, StatusOpen, nil)
 	gap.Source = strp("aws")
-	gap.CartridgeRef = strp("ispm-data-quality")
+	gap.CartridgeRef = strp("checks.data-quality")
 	gap.OwnerRef = strp("platform-team@corp.example")
 	_ = repo.Insert(context.Background(), gap)
 
@@ -187,12 +187,12 @@ func TestList_FilteringByTriageFields(t *testing.T) {
 	}{
 		{"?source=okta", 1},
 		{"?source=aws", 1},
-		{"?cartridge=ispm-core-identity-posture", 1},
+		{"?cartridge=checks.identity", 1},
 		{"?owner=security-team@corp.example", 1},
 		{"?owner=nobody@corp.example", 0},
 		{"?application_id=" + app.String(), 1},
-		{"?cartridge=ispm-data-quality&owner=platform-team@corp.example", 1},
-		{"?cartridge=ispm-data-quality&owner=security-team@corp.example", 0},
+		{"?cartridge=checks.data-quality&owner=platform-team@corp.example", 1},
+		{"?cartridge=checks.data-quality&owner=security-team@corp.example", 0},
 	}
 	for _, tc := range cases {
 		req := httptest.NewRequest(http.MethodGet, "/findings"+tc.query, nil)

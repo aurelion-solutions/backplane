@@ -24,7 +24,7 @@ type ListResponse struct {
 
 // RegisterRoutes mounts the read-only account surface on g. Reads go
 // through the supplied bun.DB; the write path (Upsert / Set*State) stays
-// internal to the pipeline actions and is intentionally not exposed here.
+// internal to the workflow actions and is intentionally not exposed here.
 func RegisterRoutes(g *echo.Group, db *bun.DB, repo Repository, lookup Lookup) {
 	g.GET("/accounts", listHandler(db, repo))
 	g.GET("/accounts/:id", getHandler(db, lookup))

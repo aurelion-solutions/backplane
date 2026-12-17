@@ -57,8 +57,7 @@ func (s WorkloadStatus) Valid() bool {
 }
 
 // CustomerStatus enumerates the lifecycle statuses derived for a
-// customer principal. Mirrors the kernel SubjectCustomerStatus
-// vocabulary; product-level, not tenant-customisable.
+// customer principal. Product-level, not tenant-customisable.
 type CustomerStatus string
 
 const (

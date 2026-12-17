@@ -24,6 +24,8 @@ type ClientView struct {
 	GrantTypes   []string `json:"grant_types"`
 	Scopes       []string `json:"scopes"`
 	RedirectURIs []string `json:"redirect_uris"`
+	// Roles are what a person may be in this product.
+	Roles []string `json:"roles"`
 	// Source is where this registration comes from: "cartridge:<ref>" for a
 	// config-as-code client, or "manual" for a seed / hand-created one.
 	Source    string `json:"source"`
@@ -73,6 +75,7 @@ func toView(c *OAuthClient) ClientView {
 		GrantTypes:   c.GrantTypes,
 		Scopes:       c.Scopes,
 		RedirectURIs: c.RedirectURIs,
+		Roles:        c.Roles,
 		Source:       source,
 		CreatedAt:    c.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
 	}

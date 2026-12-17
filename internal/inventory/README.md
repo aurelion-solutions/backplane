@@ -3,7 +3,7 @@
 Domain entities — every persistent identity, access, capability,
 policy, and lifecycle row the backplane owns. One slice per
 entity. No business workflows live here; capabilities under
-`internal/engines/*` and pipelines under `cartridges/` drive change,
+`internal/engines/*` and workflows under `cartridges/` drive change,
 inventory carries the state.
 
 ## Slices by purpose
@@ -22,6 +22,14 @@ inventory carries the state.
 | Slice | One-liner |
 |---|---|
 | [`principals`](principals/) | The single point where access posture is decided. One row per body; status derived per-kind. |
+
+**People who use the products**:
+
+| Slice | One-liner |
+|---|---|
+| [`directory_users`](directory_users/) | Who may sign in, and their role in each product. |
+| [`teams`](teams/) | Teams those people work in, shared by every product. |
+| [`incidents`](incidents/) | Incidents of every product: kept here, or in Jira, ServiceNow or BMC with copies here. |
 
 **Raw identity ingest (HRIS / AD / SAP side)**:
 
@@ -52,15 +60,15 @@ inventory carries the state.
 | [`capability_mappings`](capability_mappings/) | Admin-written rules: raw access fact → CapabilityGrant. |
 | [`capability_grants`](capability_grants/) | Projected output: `(principal, capability, scope_key, scope_value)`. |
 
-**Policy + assessment + workflow definitions**:
+**Policy + assessment**:
 
 | Slice | One-liner |
 |---|---|
 | [`policies`](policies/) | Policy catalogue row (cartridge-defined; PG mirror of the YAML). |
 | [`policy_assessment_runs`](policy_assessment_runs/) | One row per assessment pass — lifecycle, scope, counters. |
 | [`findings`](findings/) | Detected violations / anomalies; idempotent via `evidence_hash`. |
-| [`pipelines`](pipelines/) | Pipeline catalogue row (cartridge-defined; PG mirror of the YAML). |
-| [`initiatives`](initiatives/) | Time-windowed cases / scheduled lifecycle actions. |
+| [`initiatives`](initiatives/) | Why a principal is to have an account, and until when. |
+| [`access_plans`](access_plans/) | What is to be done so that a principal has the accounts it is to have, and who approved it. |
 
 **Vocab**:
 
@@ -100,5 +108,5 @@ doc.go           Package-level docstring (when the model alone doesn't read enou
 
 - Run policies. That's `engines/policy_assessment`.
 - Project access. That's `engines/inventory_normalize/access_grant_record`.
-- Schedule. That's `core/orchestrator/beat` + cartridge pipelines.
+- Schedule. That's `core/workflows` + the cartridges' workflows.
 - Define ingest. That's `engines/inventory_ingest` + the connectors.

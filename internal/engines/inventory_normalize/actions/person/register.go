@@ -4,7 +4,7 @@
 
 package person
 
-import "github.com/aurelion-solutions/backplane/internal/core/orchestrator/registry"
+import "github.com/aurelion-solutions/backplane/internal/core/workflows/registry"
 
 // Register hooks the inventory_normalize.person action into r.
 func Register(r *registry.Registry, deps Deps) {

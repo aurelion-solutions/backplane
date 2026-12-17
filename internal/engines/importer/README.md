@@ -20,7 +20,7 @@ POST /api/v0/import/{provider}   # raw body = that product's export
 
 Returns an `ImportReport` (`provider`, `group`, `users_imported`,
 `users_skipped`, `clients_imported`, `clients_skipped`, `groups_found`,
-`bundle`).
+`customer`).
 
 ## Providers
 
@@ -41,8 +41,8 @@ dump — is never the engine's concern.
   one lands `suspended`.
 - **OAuth clients** → config-as-code cartridge YAML (`CartridgeWriter`) with a
   confidential client's secret in the secret manager (`SecretWriter`), never in
-  git. A client with no usable grant is skipped. The operator reviews + commits
-  the generated files; the [`core/oauth_clients`](../../core/oauth_clients/)
+  git, as `clients/<customer>/apps/<client>/client.yaml`. A client with no usable
+  grant is skipped. The operator reviews the generated files; the [`core/oauth_clients`](../../core/oauth_clients/)
   sync mirrors them to PG.
 - **Groups** — counted only. Glyph has no auth-group model yet.
 

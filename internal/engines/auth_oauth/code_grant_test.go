@@ -45,11 +45,19 @@ func (s *memCodeStore) Consume(_ context.Context, _ uuid.UUID, codeHash string) 
 	return c, nil
 }
 
+// fakePeople says every subject is this person.
+type fakePeople Person
+
+func (f fakePeople) Person(context.Context, uuid.UUID, uuid.UUID, string) (*Person, error) {
+	p := Person(f)
+	return &p, nil
+}
+
 // authCodeService wires a service with a real code store + a public client
 // that allows the authorization_code grant.
 func authCodeService(t *testing.T, tenant uuid.UUID, codes CodeStore) *Service {
 	t.Helper()
-	signer, err := NewSigner("", "test-kid")
+	signer, err := NewSigner("")
 	if err != nil {
 		t.Fatalf("NewSigner: %v", err)
 	}
@@ -61,7 +69,7 @@ func authCodeService(t *testing.T, tenant uuid.UUID, codes CodeStore) *Service {
 		Scopes:       []string{"openid", "profile"},
 		RedirectURIs: []string{"https://app.example/cb"},
 	}
-	return NewService(fakeStore{c: client}, codes, signer, "https://issuer.test", time.Hour, time.Minute)
+	return NewService(fakeStore{c: client}, codes, fakePeople{Username: "alice"}, signer, "https://issuer.test", time.Hour, time.Minute)
 }
 
 // pkce returns a verifier and its S256 challenge.
@@ -83,7 +91,7 @@ func sampleAuthorize(tenant uuid.UUID, challenge string) AuthorizeRequest {
 		CodeChallengeMethod: pkceMethodS256,
 		Nonce:               "n-123",
 		SubjectID:           uuid.New(),
-		SubjectUsername:     "alice",
+		SessionID:           uuid.New(),
 	}
 }
 
@@ -133,7 +141,11 @@ func TestAuthorizeAndExchangeRoundtrip(t *testing.T) {
 	if len(aud) != 1 || aud[0] != "app" {
 		t.Errorf("id_token aud = %v, want [app]", aud)
 	}
-	var nonce, pu string
+	var nonce, pu, sid string
+	_ = parsed.Get("sid", &sid)
+	if sid != req.SessionID.String() {
+		t.Errorf("id_token sid = %q, want %q", sid, req.SessionID)
+	}
 	_ = parsed.Get("nonce", &nonce)
 	_ = parsed.Get("preferred_username", &pu)
 	if nonce != "n-123" {
@@ -254,14 +266,14 @@ func TestAuthorizeRequiresPKCE(t *testing.T) {
 func TestAuthorizeRejectsUnauthorizedGrant(t *testing.T) {
 	tenant := uuid.New()
 	// Client without authorization_code in its grant list.
-	signer, _ := NewSigner("", "k")
+	signer, _ := NewSigner("")
 	client := &Client{
 		TenantID: tenant, ClientID: "app", Type: TypePublic,
 		GrantTypes:   []string{GrantClientCredentials},
 		Scopes:       []string{"openid"},
 		RedirectURIs: []string{"https://app.example/cb"},
 	}
-	svc := NewService(fakeStore{c: client}, newMemCodeStore(), signer, "https://issuer.test", time.Hour, time.Minute)
+	svc := NewService(fakeStore{c: client}, newMemCodeStore(), fakePeople{}, signer, "https://issuer.test", time.Hour, time.Minute)
 	_, challenge := pkce()
 	_, err := svc.Authorize(context.Background(), sampleAuthorize(tenant, challenge))
 	if !errors.Is(err, ErrUnauthorizedClient) {
@@ -286,5 +298,89 @@ func TestExchangeCodeExpired(t *testing.T) {
 	})
 	if !errors.Is(err, ErrInvalidGrant) {
 		t.Errorf("err = %v, want ErrInvalidGrant", err)
+	}
+}
+
+// roleService is a service whose client lets in only its admins and
+// viewers; the person is whoever *who is at the moment.
+func roleService(t *testing.T, who *Person) *Service {
+	t.Helper()
+	signer, err := NewSigner("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &Client{
+		ClientID: "app", Type: TypePublic, GrantTypes: []string{GrantAuthorizationCode},
+		Scopes: []string{"openid", "profile", "email"}, RedirectURIs: []string{"https://app.example/cb"},
+		Roles: []string{"admin", "viewer"},
+	}
+	return NewService(fakeStore{c: client}, newMemCodeStore(), currentPerson{who}, signer,
+		"https://issuer.test", time.Hour, time.Minute)
+}
+
+type currentPerson struct{ p *Person }
+
+func (c currentPerson) Person(context.Context, uuid.UUID, uuid.UUID, string) (*Person, error) {
+	p := *c.p
+	return &p, nil
+}
+
+func TestAPersonWithoutARoleInTheProductIsNotLetIn(t *testing.T) {
+	_, challenge := pkce()
+	for _, role := range []string{"", "a role the product dropped"} {
+		svc := roleService(t, &Person{Username: "alice", Role: role})
+		if _, err := svc.Authorize(context.Background(), sampleAuthorize(uuid.New(), challenge)); !errors.Is(err, ErrAccessDenied) {
+			t.Errorf("role %q: err = %v, want ErrAccessDenied", role, err)
+		}
+	}
+}
+
+func TestIDTokenTellsTheRoleAndWhatTheScopesAskFor(t *testing.T) {
+	svc := roleService(t, &Person{Username: "alice", Email: "alice@example.com", DisplayName: "Alice", Role: "viewer"})
+	verifier, challenge := pkce()
+	for scope, want := range map[string]map[string]string{
+		"openid":               {"role": "viewer"},
+		"openid profile email": {"role": "viewer", "name": "Alice", "email": "alice@example.com"},
+	} {
+		req := sampleAuthorize(uuid.New(), challenge)
+		req.Scope = scope
+		res, err := svc.Authorize(context.Background(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tok, err := svc.ExchangeCode(context.Background(), CodeExchangeRequest{
+			Code: res.Code, RedirectURI: "https://app.example/cb", ClientID: "app", CodeVerifier: verifier,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := jwt.Parse([]byte(tok.IDToken), jwt.WithKeySet(svc.JWKS()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, claim := range []string{"role", "name", "email"} {
+			var got string
+			_ = parsed.Get(claim, &got)
+			if got != want[claim] {
+				t.Errorf("scope %q: %s = %q, want %q", scope, claim, got, want[claim])
+			}
+		}
+	}
+}
+
+func TestACodeIsNoGoodOnceThePersonLostTheirRole(t *testing.T) {
+	who := &Person{Username: "alice", Role: "admin"}
+	svc := roleService(t, who)
+	verifier, challenge := pkce()
+	res, err := svc.Authorize(context.Background(), sampleAuthorize(uuid.New(), challenge))
+	if err != nil {
+		t.Fatal(err)
+	}
+	who.Role = ""
+	_, err = svc.ExchangeCode(context.Background(), CodeExchangeRequest{
+		Code: res.Code, RedirectURI: "https://app.example/cb", ClientID: "app", CodeVerifier: verifier,
+	})
+	if !errors.Is(err, ErrInvalidGrant) {
+		t.Fatalf("err = %v, want ErrInvalidGrant", err)
 	}
 }

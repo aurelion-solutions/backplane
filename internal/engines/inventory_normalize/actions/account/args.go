@@ -5,8 +5,8 @@
 package account
 
 // Args is the input contract for the inventory_normalize.account
-// action. Fields are populated by the matcher from the
-// inventory.ingest.batch_received event via the pipeline's
+// action. Fields are filled from the
+// inventory.ingest.batch_received event via the workflow's
 // args_from_payload mapping.
 type Args struct {
 	BatchID string `json:"batch_id"`

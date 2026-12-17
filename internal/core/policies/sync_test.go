@@ -18,15 +18,19 @@ type stubProvider struct {
 	cartridges.Provider
 	refs     []cartridges.Ref
 	policies map[string]map[string]cartridges.Manifest
+	broken   string // the cartridge that does not read
 }
 
 func (s *stubProvider) List() ([]cartridges.Ref, error) { return s.refs, nil }
 func (s *stubProvider) Policies(ref cartridges.Ref) (map[string]cartridges.Manifest, error) {
+	if ref.ID == s.broken {
+		return nil, cartridges.ErrInvalidManifest
+	}
 	return s.policies[ref.ID], nil
 }
 func (s *stubProvider) Materialize(_ cartridges.Ref) (string, error) { return "", nil }
-func (s *stubProvider) Pipelines(_ cartridges.Ref) ([]string, error) { return nil, nil }
-func (s *stubProvider) Apps(_ cartridges.Ref) (map[string]cartridges.AppCartridge, error) {
+func (s *stubProvider) Workflows(_ cartridges.Ref) ([]string, error) { return nil, nil }
+func (s *stubProvider) App(_ cartridges.Ref) (*cartridges.AppCartridge, error) {
 	return nil, nil
 }
 func (s *stubProvider) Config(_ cartridges.Ref) (cartridges.ConfigFragment, error) {
@@ -56,10 +60,10 @@ func (r *stubRepo) GetByNaturalKey(_ context.Context, cart, rule string) (*polic
 func (r *stubRepo) List(_ context.Context, _ policies.ListFilter) ([]*policies.Policy, int, error) {
 	return nil, 0, nil
 }
-func (r *stubRepo) ListActiveByCartridge(_ context.Context, cart string) ([]*policies.Policy, error) {
+func (r *stubRepo) ListActive(_ context.Context) ([]*policies.Policy, error) {
 	out := []*policies.Policy{}
 	for _, p := range r.rows {
-		if p.CartridgeRef == cart && p.IsActive {
+		if p.IsActive {
 			out = append(out, p)
 		}
 	}
@@ -112,9 +116,9 @@ func newSync(t *testing.T, prov cartridges.Provider, repo policies.Repository) *
 
 func TestSync_Insert(t *testing.T) {
 	prov := &stubProvider{
-		refs: []cartridges.Ref{{ID: "popular"}},
+		refs: []cartridges.Ref{{ID: "platform"}},
 		policies: map[string]map[string]cartridges.Manifest{
-			"popular": {
+			"platform": {
 				"r1": {RuleID: "r1", Version: 1, Name: "rule one", Mechanism: "generic"},
 			},
 		},
@@ -128,7 +132,7 @@ func TestSync_Insert(t *testing.T) {
 	if r.Inserted != 1 || r.Updated != 0 || r.Removed != 0 {
 		t.Fatalf("report=%+v", r)
 	}
-	got, err := repo.GetByNaturalKey(context.Background(), "popular", "r1")
+	got, err := repo.GetByNaturalKey(context.Background(), "platform", "r1")
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -142,9 +146,9 @@ func TestSync_Insert(t *testing.T) {
 
 func TestSync_UpdateBumpsVersion(t *testing.T) {
 	prov := &stubProvider{
-		refs: []cartridges.Ref{{ID: "popular"}},
+		refs: []cartridges.Ref{{ID: "platform"}},
 		policies: map[string]map[string]cartridges.Manifest{
-			"popular": {
+			"platform": {
 				"r1": {RuleID: "r1", Version: 1, Name: "v1", Mechanism: "generic"},
 			},
 		},
@@ -154,9 +158,9 @@ func TestSync_UpdateBumpsVersion(t *testing.T) {
 	if _, err := m.Sync(context.Background()); err != nil {
 		t.Fatalf("first sync: %v", err)
 	}
-	before, _ := repo.GetByNaturalKey(context.Background(), "popular", "r1")
+	before, _ := repo.GetByNaturalKey(context.Background(), "platform", "r1")
 
-	prov.policies["popular"]["r1"] = cartridges.Manifest{
+	prov.policies["platform"]["r1"] = cartridges.Manifest{
 		RuleID: "r1", Version: 2, Name: "v2", Mechanism: "generic",
 	}
 	r, err := m.Sync(context.Background())
@@ -166,7 +170,7 @@ func TestSync_UpdateBumpsVersion(t *testing.T) {
 	if r.Updated != 1 || r.Inserted != 0 {
 		t.Fatalf("report=%+v", r)
 	}
-	after, _ := repo.GetByNaturalKey(context.Background(), "popular", "r1")
+	after, _ := repo.GetByNaturalKey(context.Background(), "platform", "r1")
 	if after.Version != 2 || after.Name != "v2" {
 		t.Fatalf("after=%+v", after)
 	}
@@ -177,9 +181,9 @@ func TestSync_UpdateBumpsVersion(t *testing.T) {
 
 func TestSync_RemoveWhenManifestDisappears(t *testing.T) {
 	prov := &stubProvider{
-		refs: []cartridges.Ref{{ID: "popular"}},
+		refs: []cartridges.Ref{{ID: "platform"}},
 		policies: map[string]map[string]cartridges.Manifest{
-			"popular": {
+			"platform": {
 				"r1": {RuleID: "r1", Version: 1, Name: "v1", Mechanism: "generic"},
 			},
 		},
@@ -189,7 +193,7 @@ func TestSync_RemoveWhenManifestDisappears(t *testing.T) {
 	if _, err := m.Sync(context.Background()); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	prov.policies["popular"] = map[string]cartridges.Manifest{}
+	prov.policies["platform"] = map[string]cartridges.Manifest{}
 	r, err := m.Sync(context.Background())
 	if err != nil {
 		t.Fatalf("second sync: %v", err)
@@ -197,7 +201,7 @@ func TestSync_RemoveWhenManifestDisappears(t *testing.T) {
 	if r.Removed != 1 {
 		t.Fatalf("report=%+v", r)
 	}
-	got, _ := repo.GetByNaturalKey(context.Background(), "popular", "r1")
+	got, _ := repo.GetByNaturalKey(context.Background(), "platform", "r1")
 	if got.IsActive {
 		t.Fatalf("expected inactive")
 	}
@@ -205,9 +209,9 @@ func TestSync_RemoveWhenManifestDisappears(t *testing.T) {
 
 func TestSync_ResurrectWhenManifestReturns(t *testing.T) {
 	prov := &stubProvider{
-		refs: []cartridges.Ref{{ID: "popular"}},
+		refs: []cartridges.Ref{{ID: "platform"}},
 		policies: map[string]map[string]cartridges.Manifest{
-			"popular": {
+			"platform": {
 				"r1": {RuleID: "r1", Version: 1, Name: "v1", Mechanism: "generic"},
 			},
 		},
@@ -215,22 +219,22 @@ func TestSync_ResurrectWhenManifestReturns(t *testing.T) {
 	repo := newStubRepo()
 	m := newSync(t, prov, repo)
 	_, _ = m.Sync(context.Background())
-	before, _ := repo.GetByNaturalKey(context.Background(), "popular", "r1")
+	before, _ := repo.GetByNaturalKey(context.Background(), "platform", "r1")
 
-	prov.policies["popular"] = map[string]cartridges.Manifest{}
+	prov.policies["platform"] = map[string]cartridges.Manifest{}
 	_, _ = m.Sync(context.Background())
-	dead, _ := repo.GetByNaturalKey(context.Background(), "popular", "r1")
+	dead, _ := repo.GetByNaturalKey(context.Background(), "platform", "r1")
 	if dead.IsActive {
 		t.Fatalf("expected dead inactive")
 	}
 
-	prov.policies["popular"]["r1"] = cartridges.Manifest{
+	prov.policies["platform"]["r1"] = cartridges.Manifest{
 		RuleID: "r1", Version: 1, Name: "v1", Mechanism: "generic",
 	}
 	if _, err := m.Sync(context.Background()); err != nil {
 		t.Fatalf("third sync: %v", err)
 	}
-	alive, _ := repo.GetByNaturalKey(context.Background(), "popular", "r1")
+	alive, _ := repo.GetByNaturalKey(context.Background(), "platform", "r1")
 	if !alive.IsActive {
 		t.Fatalf("expected resurrected")
 	}
@@ -244,9 +248,9 @@ func TestSync_ResurrectWhenManifestReturns(t *testing.T) {
 
 func TestSync_MetaCarriesMechanismBody(t *testing.T) {
 	prov := &stubProvider{
-		refs: []cartridges.Ref{{ID: "popular"}},
+		refs: []cartridges.Ref{{ID: "platform"}},
 		policies: map[string]map[string]cartridges.Manifest{
-			"popular": {
+			"platform": {
 				"r1": {
 					RuleID: "r1", Version: 1, Name: "v1", Mechanism: "cedar",
 					Body: map[string]any{
@@ -260,11 +264,36 @@ func TestSync_MetaCarriesMechanismBody(t *testing.T) {
 	repo := newStubRepo()
 	m := newSync(t, prov, repo)
 	_, _ = m.Sync(context.Background())
-	got, _ := repo.GetByNaturalKey(context.Background(), "popular", "r1")
+	got, _ := repo.GetByNaturalKey(context.Background(), "platform", "r1")
 	if got.Meta["policy_file"] != "r1.cedar" {
 		t.Fatalf("meta=%+v", got.Meta)
 	}
 	if got.Meta["schema_file"] != "schema.json" {
 		t.Fatalf("meta=%+v", got.Meta)
+	}
+}
+
+// A cartridge gone takes its rules with it; one that does not read for now
+// keeps them.
+func TestSyncRemovesTheRulesOfACartridgeThatIsGone(t *testing.T) {
+	m := map[string]cartridges.Manifest{"r1": {RuleID: "r1", Version: 1, Name: "R1", Mechanism: "opa"}}
+	prov := &stubProvider{
+		refs:     []cartridges.Ref{{ID: "checks.gone"}, {ID: "checks.broken"}},
+		policies: map[string]map[string]cartridges.Manifest{"checks.gone": m, "checks.broken": m},
+	}
+	repo := newStubRepo()
+	sync := newSync(t, prov, repo)
+	if _, err := sync.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	prov.refs, prov.broken = prov.refs[1:], "checks.broken"
+	if _, err := sync.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	gone, _ := repo.GetByNaturalKey(t.Context(), "checks.gone", "r1")
+	broken, _ := repo.GetByNaturalKey(t.Context(), "checks.broken", "r1")
+	if gone.IsActive || !broken.IsActive {
+		t.Fatalf("gone active = %v, broken active = %v; want false, true", gone.IsActive, broken.IsActive)
 	}
 }

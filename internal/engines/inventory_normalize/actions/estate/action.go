@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/registry"
+	"github.com/aurelion-solutions/backplane/internal/core/workflows/registry"
 	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/tasks"
 	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/wire"
 	inventory "github.com/aurelion-solutions/backplane/internal/inventory/estate"

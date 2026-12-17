@@ -14,6 +14,13 @@ var (
 	ErrBadCursor = errors.New("estate: not a page this gave")
 	// ErrBadSite is a site with no name.
 	ErrBadSite = errors.New("estate: a site has a name")
+	// ErrBadLabels is a change of labels that says nothing, or names a
+	// key or a value no label may have.
+	ErrBadLabels = errors.New("estate: not a change of labels")
+	// ErrBadExpected is an expected object that does not say what it is.
+	ErrBadExpected = errors.New("estate: not an expected object")
+	// ErrExpectedElsewhere is an id another product expects an object under.
+	ErrExpectedElsewhere = errors.New("estate: another product expects it")
 	// ErrNotFound is an object the estate holds none of.
 	ErrNotFound = errors.New("estate: no such object")
 )

@@ -4,7 +4,7 @@
 
 package account
 
-import "github.com/aurelion-solutions/backplane/internal/core/orchestrator/registry"
+import "github.com/aurelion-solutions/backplane/internal/core/workflows/registry"
 
 // Register hooks the inventory_normalize.account action into r.
 // Composition roots (cmd/backplane, cmd/worker) call this at startup

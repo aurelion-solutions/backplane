@@ -10,7 +10,7 @@
 // projection, and applies INSERT / UPDATE / soft-delete / resurrect.
 //
 // One backplane replica at a time runs the loop, gated by a Postgres
-// advisory lock — same pattern as the orchestrator beat. Other
-// replicas tick but skip their work; consumer processes (worker, PDP)
-// reload from their own per-process mtime watcher independently.
+// advisory lock — same pattern as core/oauth_clients. Other
+// replicas tick but skip their work; the processes that evaluate
+// policies (worker, PDP) read the cartridges themselves.
 package policies

@@ -192,6 +192,20 @@ func TestResolve_ValidTouchesIdleClock(t *testing.T) {
 	}
 }
 
+func TestResolve_IdleLimitSparesWhoAskedToBeKeptSignedIn(t *testing.T) {
+	for remember, want := range map[bool]error{false: ErrSessionExpired, true: nil} {
+		clk := &clock{t: time.Date(2026, 6, 8, 9, 0, 0, 0, time.UTC)}
+		svc, _ := newSvc(t, baseConfig(), clk, nil)
+		iss, _ := svc.Create(context.Background(), CreateInput{
+			TenantID: testTenant, SubjectID: testSubject, Username: "u", RememberMe: remember,
+		})
+		clk.t = clk.t.Add(2 * time.Hour)
+		if _, err := svc.ResolveByID(context.Background(), testTenant, iss.Session.ID); !errors.Is(err, want) {
+			t.Errorf("remember %v: %v, want %v", remember, err, want)
+		}
+	}
+}
+
 func TestResolve_UnknownToken(t *testing.T) {
 	clk := &clock{t: time.Now().UTC()}
 	svc, _ := newSvc(t, baseConfig(), clk, nil)

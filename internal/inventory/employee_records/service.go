@@ -123,7 +123,7 @@ func (s *Service) GetRecord(ctx context.Context, id uuid.UUID) (*EmployeeRecord,
 	return s.repo.GetRecordByID(ctx, id)
 }
 
-// ListRecords returns every record (no pagination — matches kernel).
+// ListRecords returns every record (no pagination).
 func (s *Service) ListRecords(ctx context.Context) ([]*EmployeeRecord, error) {
 	out, err := s.repo.ListRecords(ctx)
 	if err != nil {

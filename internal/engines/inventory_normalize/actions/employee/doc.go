@@ -2,10 +2,10 @@
 //
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package employee is the inventory_normalize.employee orchestrator
-// action. On every inventory.ingest.batch_received event for
-// dataset_type=employee the matcher fires a one-step pipeline whose
-// single step is this action.
+// Package employee is the inventory_normalize.employee workflow
+// action. Every inventory.ingest.batch_received event for
+// dataset_type=employee starts a one-step workflow whose single
+// step is this action.
 //
 // What the action does (one record at a time):
 //

@@ -29,7 +29,7 @@ const DefaultPollInterval = 5 * time.Second
 // Watcher is intentionally minimal: it does not parse anything, does
 // not know about cartridge structure, and does not coalesce events
 // (the poll cadence is the coalescing window). Consumers wire it to
-// whatever reload logic they own — registry rebuild, pipeline catalog
+// whatever reload logic they own — registry rebuild, workflow catalog
 // reload, PG sync tick.
 type Watcher struct {
 	root     string

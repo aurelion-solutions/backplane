@@ -156,7 +156,7 @@ func (s *Service) loadRunContext(ctx context.Context, runID uuid.UUID) (runConte
 
 // findingsByKind tallies the run's current-posture findings by kind.
 func (s *Service) findingsByKind(ctx context.Context, runID uuid.UUID) (map[string]int, error) {
-	list, _, err := s.findings.List(ctx, findings.ListFilter{LastSeenRunID: &runID})
+	list, _, err := s.findings.List(ctx, findings.ListFilter{SeenInRunID: &runID})
 	if err != nil {
 		return nil, fmt.Errorf("compliance_projection: list findings: %w", err)
 	}
@@ -172,7 +172,7 @@ func (s *Service) findingsByKind(ctx context.Context, runID uuid.UUID) (map[stri
 func (s *Service) violationRefs(ctx context.Context, runID uuid.UUID, c Control) ([]FindingRef, error) {
 	refs := []FindingRef{}
 	for _, kind := range c.ViolatingKinds {
-		list, _, err := s.findings.List(ctx, findings.ListFilter{LastSeenRunID: &runID, Kind: kind})
+		list, _, err := s.findings.List(ctx, findings.ListFilter{SeenInRunID: &runID, Kind: kind})
 		if err != nil {
 			return nil, fmt.Errorf("compliance_projection: list findings %q: %w", kind, err)
 		}

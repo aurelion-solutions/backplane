@@ -57,7 +57,7 @@ func params() RecordParams {
 	return RecordParams{
 		ScanRunID:         uuid.New(),
 		CapabilityGrantID: &grant,
-		PolicyRef:         "ispm-core-identity-posture/terminated_subject_access",
+		PolicyRef:         "checks.identity/terminated_subject_access",
 	}
 }
 

@@ -4,7 +4,7 @@
 
 package run
 
-import "github.com/aurelion-solutions/backplane/internal/core/orchestrator/registry"
+import "github.com/aurelion-solutions/backplane/internal/core/workflows/registry"
 
 // Register hooks the access_generate.run action into r.
 // Composition roots call this at startup so the loader can reference

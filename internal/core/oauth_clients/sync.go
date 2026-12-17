@@ -5,7 +5,7 @@
 // Package oauth_clients reconciles cartridge-declared OAuth clients into the
 // inventory oauth_clients table — the config-as-code registration path
 // (IaC/CaC), the sibling of core/policies' sync. A client is declared in a
-// bundle's clients/*.yaml; this loop mirrors it to PG so the auth_oauth
+// cartridge's client.yaml; this loop mirrors it to PG so the auth_oauth
 // engine (which reads PG) can authenticate it, and deactivates it when it
 // leaves git.
 package oauth_clients
@@ -31,11 +31,11 @@ type SecretResolver interface {
 	Resolve(ref string) (string, error)
 }
 
-// DefaultSyncInterval matches the policies/pipelines sync cadence.
+// DefaultSyncInterval matches the policies sync cadence.
 const DefaultSyncInterval = 5 * time.Second
 
 // AdvisoryLockKey is the 64-bit "AURLCLNT" per-tick pg_try_advisory_lock
-// key — distinct from the policies/pipelines keys so the loops don't
+// key — distinct from the policies key so the loops don't
 // serialise against each other.
 const AdvisoryLockKey int64 = 0x4155_524C_434C_4E54
 
@@ -167,9 +167,9 @@ func (m *Manager) Sync(ctx context.Context) (SyncReport, error) {
 		report.Upserted++
 	}
 
-	// 3. Deactivate every active cartridge-managed client no bundle still
-	//    declares — covers a client removed from a bundle, a client now in
-	//    conflict, AND a whole bundle deleted (its ref vanishes from refs,
+	// 3. Deactivate every active cartridge-managed client no cartridge still
+	//    declares — covers a client removed from a cartridge, a client now in
+	//    conflict, AND a whole cartridge deleted (its ref vanishes from refs,
 	//    so it owns nothing this tick).
 	managed, err := m.repo.ListActiveManaged(ctx, m.db)
 	if err != nil {
@@ -243,6 +243,7 @@ func (m *Manager) buildClient(d declaration, secretHash string, now time.Time) *
 		GrantTypes:   d.manifest.GrantTypes,
 		Scopes:       d.manifest.Scopes,
 		RedirectURIs: d.manifest.RedirectURIs,
+		Roles:        d.manifest.Roles,
 		CartridgeRef: d.ref,
 		IsActive:     true,
 		CreatedAt:    now,

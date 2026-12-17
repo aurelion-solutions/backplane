@@ -16,8 +16,8 @@ import (
 
 // Repository is the persistence boundary for Initiative aggregates.
 //
-// Every method takes a `bun.IDB` so callers (typically a pipeline
-// action) can piggy-back on the orchestrator's per-step transaction.
+// Every method takes a `bun.IDB` so callers (typically a workflow
+// action) can piggy-back on the step's transaction.
 //
 // The interface deliberately has no `Delete` method — initiatives
 // are audit records and are tombstoned via `Tombstone`, never
@@ -50,9 +50,12 @@ type ListFilter struct {
 	GrantInits     bool
 	ActiveOnly     bool
 	TombstonedOnly bool
-	Kind           string
-	Limit          int
-	Offset         int
+	// Standing returns what is in force or will be: not tombstoned and
+	// not over.
+	Standing bool
+	Kind     string
+	Limit    int
+	Offset   int
 }
 
 // BunRepository is the production Postgres-backed implementation.
@@ -75,6 +78,9 @@ func (r *BunRepository) Create(ctx context.Context, tx bun.IDB, i *Initiative) e
 	}
 	if i.ValidFrom.IsZero() {
 		i.ValidFrom = now
+	}
+	if i.State == "" {
+		i.State = StateActive
 	}
 	_, err := tx.NewInsert().Model(i).Exec(ctx)
 	return err
@@ -151,6 +157,10 @@ func (r *BunRepository) List(ctx context.Context, tx bun.IDB, f ListFilter) ([]*
 	if f.ActiveOnly && !f.TombstonedOnly {
 		q = q.Where("tombstoned_at IS NULL").
 			Where("valid_from <= NOW()").
+			Where("valid_until IS NULL OR valid_until > NOW()")
+	}
+	if f.Standing {
+		q = q.Where("tombstoned_at IS NULL").
 			Where("valid_until IS NULL OR valid_until > NOW()")
 	}
 	if f.TombstonedOnly && !f.ActiveOnly {

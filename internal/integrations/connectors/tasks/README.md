@@ -140,7 +140,7 @@ Mounted under `/api/v0`:
 
 - No scheduling and no retries: a task whose connector dies on it
   expires or stays `taken`, and the caller decides what to do with the
-  ending. A walk on a schedule is the pipeline action `connectors.send`
+  ending. A walk on a schedule is the workflow action `connectors.send`
   ([`../actions/send`](../actions/send)).
 - No events are emitted. One watcher (`Service.Watch`) is told of every
   answered task; `inventory_discover` ends its runs that way.

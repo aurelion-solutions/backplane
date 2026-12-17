@@ -36,6 +36,7 @@ transitions:
   - { from: active,    to: blocked }
 `
 	descriptorYAML = `
+username: userPrincipalName
 fields:
   userPrincipalName:
     template: "{{ .Principal.Firstname }}.{{ .Principal.Lastname }}@{{ .Application.Domain }}"
@@ -56,7 +57,7 @@ fields:
 func buildRenderRouter(t *testing.T) *echo.Echo {
 	t.Helper()
 	root := t.TempDir()
-	dir := filepath.Join(root, "popular", "apps", "microsoft_ad")
+	dir := filepath.Join(root, "shared", "apps", "microsoft_ad")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
@@ -83,7 +84,7 @@ func doRender(t *testing.T, e *echo.Echo, body any) *httptest.ResponseRecorder {
 	}
 	req := httptest.NewRequest(
 		http.MethodPost,
-		"/cartridges/popular/apps/microsoft_ad/descriptor",
+		"/cartridges/apps.microsoft_ad/app/descriptor",
 		bytes.NewReader(raw),
 	)
 	req.Header.Set("Content-Type", "application/json")
@@ -192,7 +193,7 @@ func TestRoutes_Render_UnknownApp(t *testing.T) {
 	})
 	req := httptest.NewRequest(
 		http.MethodPost,
-		"/cartridges/popular/apps/nonsense/descriptor",
+		"/cartridges/apps.nonsense/app/descriptor",
 		bytes.NewReader(body),
 	)
 	req.Header.Set("Content-Type", "application/json")

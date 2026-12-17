@@ -33,4 +33,6 @@ type Settings struct {
 	MFA        MFA
 	Mail       Mail
 	Connectors Connectors
+	ITSM       ITSM
+	Workflows  Workflows
 }

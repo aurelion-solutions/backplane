@@ -5,8 +5,7 @@
 package shared
 
 // Routing-key constants for every inventory event emitted by the
-// inventory slices. Grammar is <domain>.<entity>.<operation>; matches
-// the kernel routing-key shape so existing consumers keep working.
+// inventory slices. Grammar is <domain>.<entity>.<operation>.
 //
 // Catalogued here, not per-slice, because:
 //   - several events are emitted across slice boundaries
@@ -21,6 +20,9 @@ const (
 	EventActorComponentEmployeeRecords = "inventory.employee_records"
 	EventActorComponentWorkloads       = "inventory.workloads"
 	EventActorComponentCustomers       = "inventory.customers"
+	EventActorComponentDirectoryUsers  = "inventory.directory_users"
+	EventActorComponentTeams           = "inventory.teams"
+	EventActorComponentIncidents       = "inventory.incidents"
 	EventActorComponentPrincipals      = "inventory.principals"
 )
 
@@ -72,6 +74,19 @@ const (
 
 // Customer events.
 const (
+	EventDirectoryUserCreated     = "inventory.directory_user.created"
+	EventDirectoryUserUpdated     = "inventory.directory_user.updated"
+	EventDirectoryUserRoleSet     = "inventory.directory_user.role_set"
+	EventDirectoryUserRoleRemoved = "inventory.directory_user.role_removed"
+
+	EventTeamCreated = "inventory.team.created"
+	EventTeamUpdated = "inventory.team.updated"
+	EventTeamDeleted = "inventory.team.deleted"
+
+	EventIncidentOpened  = "inventory.incident.opened"
+	EventIncidentMoved   = "inventory.incident.moved"
+	EventIncidentUpdated = "inventory.incident.updated"
+
 	EventCustomerCreated          = "inventory.customer.created"
 	EventCustomerUpdated          = "inventory.customer.updated"
 	EventCustomerBulkUpserted     = "inventory.customer.bulk_upserted"

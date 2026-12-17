@@ -43,7 +43,7 @@ const (
 func buildCartridgeFixture(t *testing.T) (cartridges.Provider, string) {
 	t.Helper()
 	root := t.TempDir()
-	bucket := filepath.Join(root, "demo", "policies", "authz")
+	bucket := filepath.Join(root, "shared", "checks", "demo", "policies", "authz")
 	if err := os.MkdirAll(bucket, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}

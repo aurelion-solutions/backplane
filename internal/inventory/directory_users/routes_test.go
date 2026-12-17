@@ -2,65 +2,62 @@
 //
 // SPDX-License-Identifier: BUSL-1.1
 
-package directory_users
+package directory_users_test
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
-	"github.com/uptrace/bun"
+
+	"github.com/aurelion-solutions/backplane/internal/inventory/directory_users"
+	"github.com/aurelion-solutions/backplane/internal/inventory/directory_users/peopletest"
 )
 
-type fakeRepo struct{ rows []*DirectoryUser }
-
-func (f fakeRepo) GetByUsername(context.Context, bun.IDB, uuid.UUID, string) (*DirectoryUser, error) {
-	return nil, ErrNotFound
-}
-func (f fakeRepo) GetByEmail(context.Context, bun.IDB, uuid.UUID, string) (*DirectoryUser, error) {
-	return nil, ErrNotFound
-}
-func (f fakeRepo) GetByID(context.Context, bun.IDB, uuid.UUID, uuid.UUID) (*DirectoryUser, error) {
-	return nil, ErrNotFound
-}
-func (f fakeRepo) Create(context.Context, bun.IDB, *DirectoryUser) error { return nil }
-func (f fakeRepo) List(_ context.Context, _ bun.IDB, _ uuid.UUID, _, _ int) ([]*DirectoryUser, int, error) {
-	return f.rows, len(f.rows), nil
-}
-func (f fakeRepo) UpdatePasswordHash(context.Context, bun.IDB, uuid.UUID, string) error { return nil }
-func (f fakeRepo) SetCredential(context.Context, bun.IDB, uuid.UUID, string) error      { return nil }
-
-func TestList_OmitsPasswordHash(t *testing.T) {
-	repo := fakeRepo{rows: []*DirectoryUser{{
-		ID:           uuid.New(),
-		Username:     "alex.rivera",
-		Email:        "alex.rivera@example.com",
-		DisplayName:  "Alex Rivera",
-		PasswordHash: "$2a$10$mx8lBZIy8cBs4HgyAtU/puCBywRxVjLDT7cnzHNBI6VCJrUrjqXr.",
-		Status:       StatusActive,
-		CreatedAt:    time.Now().UTC(),
-	}}}
-
-	e := echo.New()
-	RegisterRoutes(e.Group("/api/v0"), nil, repo, uuid.New())
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v0/directory-users", nil)
+func call(e *echo.Echo, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
+	return rec
+}
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d", rec.Code)
+func TestPeopleOverHTTP(t *testing.T) {
+	_, svc := peopletest.New(products)
+	e := echo.New()
+	directory_users.RegisterRoutes(e.Group("/api/v0"), svc, tenant)
+
+	made := call(e, http.MethodPost, "/api/v0/directory-users",
+		`{"email":"a@example.com","password":"long enough","roles":{"atlas":"viewer"}}`)
+	if made.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", made.Code, made.Body)
 	}
-	body := rec.Body.String()
-	if strings.Contains(body, "password_hash") || strings.Contains(body, "$2a$10$") {
-		t.Fatalf("admin response leaked password hash: %s", body)
+	if strings.Contains(made.Body.String(), "hash") || strings.Contains(made.Body.String(), "long enough") {
+		t.Fatalf("the answer tells the password or its hash: %s", made.Body)
 	}
-	if !strings.Contains(body, "alex.rivera") {
-		t.Fatalf("missing user in body: %s", body)
+	u, err := svc.ByLogin(ctx, tenant, "a@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := "/api/v0/directory-users/" + u.ID.String()
+	for _, tc := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{http.MethodPost, "/api/v0/directory-users", `{"email":"a@example.com"}`, http.StatusConflict},
+		{http.MethodPost, "/api/v0/directory-users", `{"email":"not an email"}`, http.StatusBadRequest},
+		{http.MethodPost, "/api/v0/directory-users", `{"email":"b@example.com","password":"short"}`, http.StatusBadRequest},
+		{http.MethodGet, one, "", http.StatusOK},
+		{http.MethodGet, "/api/v0/directory-users/" + tenant.String(), "", http.StatusNotFound},
+		{http.MethodPut, one + "/roles/atlas", `{"role":"king"}`, http.StatusBadRequest},
+		{http.MethodPut, one + "/roles/atlas", `{"role":"admin"}`, http.StatusOK},
+		{http.MethodDelete, one + "/roles/atlas", "", http.StatusOK},
+		{http.MethodPatch, one, `{"suspended":true}`, http.StatusOK},
+	} {
+		if rec := call(e, tc.method, tc.path, tc.body); rec.Code != tc.want {
+			t.Errorf("%s %s %s = %d %s, want %d", tc.method, tc.path, tc.body, rec.Code, rec.Body, tc.want)
+		}
 	}
 }

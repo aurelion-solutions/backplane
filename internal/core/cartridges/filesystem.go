@@ -10,25 +10,39 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
-// pipelinesSubdir + policiesSubdir are the conventional layout inside a
+// workflowsSubdir + policiesSubdir are the conventional layout inside a
 // cartridge directory.
 const (
-	pipelinesSubdir = "pipelines"
+	workflowsSubdir = "workflows"
 	policiesSubdir  = "policies"
 	configFile      = "config.yaml"
 )
 
-// FilesystemProvider treats every top-level subdirectory of Root as one
-// cartridge. The directory name is the cartridge id; no manifest at the
-// cartridge level is required.
+// The two folders of the root: what goes to every customer, and what is
+// made for one.
+const (
+	sharedDir  = "shared"
+	clientsDir = "clients"
+)
+
+// shelves are the folders a cartridge may stand in. The platform's is a
+// cartridge itself; in the others each folder is one.
+var shelves = []Kind{KindPlatform, KindProduct, KindApp, KindChecks, KindFramework}
+
+// FilesystemProvider reads cartridges from a folder laid out as
 //
-// Files starting with "." are skipped so .gitkeep / .DS_Store don't
+//	shared/platform/
+//	shared/{products,apps,checks,frameworks}/<name>/
+//	clients/<customer>/…                       the same shelves
+//
+// Names starting with "." are skipped so .gitkeep / .DS_Store don't
 // pollute the list.
 type FilesystemProvider struct {
 	root string
@@ -49,39 +63,94 @@ func (p *FilesystemProvider) Root() string {
 
 // List implements Provider.
 func (p *FilesystemProvider) List() ([]Ref, error) {
-	entries, err := os.ReadDir(p.root)
+	out, err := scanShelves(filepath.Join(p.root, sharedDir), "")
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return []Ref{}, nil
-		}
-		return nil, fmt.Errorf("cartridges: read %q: %w", p.root, err)
+		return nil, err
 	}
-	out := make([]Ref, 0, len(entries))
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if strings.HasPrefix(name, ".") {
-			continue
-		}
-		out = append(out, Ref{ID: name})
+	customers, err := subdirs(filepath.Join(p.root, clientsDir))
+	if err != nil {
+		return nil, err
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	for _, customer := range customers {
+		own, err := scanShelves(filepath.Join(p.root, clientsDir, customer), customer)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, own...)
+	}
+	paths := map[string]string{}
+	for _, ref := range out {
+		if first, twice := paths[ref.ID]; twice {
+			return nil, fmt.Errorf("%w: %s and %s are both %q", ErrInvalidLayout, first, ref.Path(), ref.ID)
+		}
+		paths[ref.ID] = ref.Path()
+	}
 	return out, nil
 }
 
 // Materialize implements Provider.
 func (p *FilesystemProvider) Materialize(ref Ref) (string, error) {
-	if ref.ID == "" {
-		return "", fmt.Errorf("%w: empty cartridge id", ErrNotFound)
+	refs, err := p.List()
+	if err != nil {
+		return "", err
 	}
-	path := filepath.Join(p.root, ref.ID)
-	info, err := os.Stat(path)
-	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("%w: %q", ErrNotFound, ref.ID)
+	for _, r := range refs {
+		if r.ID == ref.ID {
+			return filepath.Join(p.root, filepath.FromSlash(r.Path())), nil
+		}
 	}
-	return path, nil
+	return "", fmt.Errorf("%w: %q", ErrNotFound, ref.ID)
+}
+
+// scanShelves finds the cartridges on the shelves of dir, which are a
+// customer's, or everybody's when there is none.
+func scanShelves(dir, customer string) ([]Ref, error) {
+	found, err := subdirs(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := []Ref{}
+	for _, shelf := range found {
+		kind := Kind(shelf)
+		if !slices.Contains(shelves, kind) {
+			return nil, fmt.Errorf("%w: %s is none of %v", ErrInvalidLayout, filepath.Join(dir, shelf), shelves)
+		}
+		id := shelf
+		if customer != "" {
+			id = customer + "." + shelf
+		}
+		if kind == KindPlatform {
+			out = append(out, Ref{ID: id, Customer: customer, Kind: kind, Name: shelf})
+			continue
+		}
+		names, err := subdirs(filepath.Join(dir, shelf))
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			out = append(out, Ref{ID: id + "." + name, Customer: customer, Kind: kind, Name: name})
+		}
+	}
+	return out, nil
+}
+
+// subdirs are the names of the folders in dir, sorted; none when there is
+// no dir.
+func subdirs(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("cartridges: read %q: %w", dir, err)
+	}
+	out := []string{}
+	for _, e := range entries {
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			out = append(out, e.Name())
+		}
+	}
+	return out, nil
 }
 
 // Policies implements Provider.
@@ -127,44 +196,27 @@ func (p *FilesystemProvider) Policies(ref Ref) (map[string]Manifest, error) {
 	return out, nil
 }
 
-// Apps implements Provider.
-func (p *FilesystemProvider) Apps(ref Ref) (map[string]AppCartridge, error) {
-	root, err := p.Materialize(ref)
+// App implements Provider.
+func (p *FilesystemProvider) App(ref Ref) (*AppCartridge, error) {
+	dir, err := p.Materialize(ref)
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(root, appsSubdir)
-	entries, err := os.ReadDir(dir)
+	if !slices.ContainsFunc([]string{appManifestFile, appAccountFile, appDescriptorFile}, func(name string) bool {
+		_, err := os.Stat(filepath.Join(dir, name))
+		return err == nil
+	}) {
+		return nil, nil
+	}
+	app, err := loadAppCartridge(dir)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return map[string]AppCartridge{}, nil
-		}
-		return nil, fmt.Errorf("cartridges: read %q: %w", dir, err)
+		return nil, err
 	}
-	out := map[string]AppCartridge{}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if strings.HasPrefix(name, ".") {
-			continue
-		}
-		app, err := loadAppCartridge(filepath.Join(dir, name))
-		if err != nil {
-			return nil, err
-		}
-		if app.Manifest.ID != name {
-			return nil, fmt.Errorf("%w: %s: manifest.id %q does not match directory name %q",
-				ErrInvalidApp, app.BasePath, app.Manifest.ID, name)
-		}
-		if existing, dup := out[app.Manifest.ID]; dup {
-			return nil, fmt.Errorf("%w: duplicate app id %q (in %s and %s)",
-				ErrInvalidApp, app.Manifest.ID, existing.BasePath, app.BasePath)
-		}
-		out[app.Manifest.ID] = app
+	if name := filepath.Base(dir); app.Manifest.ID != name {
+		return nil, fmt.Errorf("%w: %s: manifest.id %q does not match directory name %q",
+			ErrInvalidApp, app.BasePath, app.Manifest.ID, name)
 	}
-	return out, nil
+	return &app, nil
 }
 
 // Config implements Provider.
@@ -196,13 +248,13 @@ func (p *FilesystemProvider) Config(ref Ref) (ConfigFragment, error) {
 	return out, nil
 }
 
-// Pipelines implements Provider.
-func (p *FilesystemProvider) Pipelines(ref Ref) ([]string, error) {
+// Workflows implements Provider.
+func (p *FilesystemProvider) Workflows(ref Ref) ([]string, error) {
 	root, err := p.Materialize(ref)
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(root, pipelinesSubdir)
+	dir := filepath.Join(root, workflowsSubdir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

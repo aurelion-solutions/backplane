@@ -28,6 +28,18 @@ type Client struct {
 	GrantTypes   []string
 	Scopes       []string
 	RedirectURIs []string
+	// Roles are what a person may be in this client. When it declares any,
+	// only people given one of them get in.
+	Roles []string
+}
+
+// Person is who a token is minted for, as they are now.
+type Person struct {
+	Username    string
+	Email       string
+	DisplayName string
+	// Role is what the person is in the client asking; empty when nothing.
+	Role string
 }
 
 // ClientCredentialsRequest is the input to the client_credentials grant.
@@ -65,7 +77,8 @@ type AuthorizeRequest struct {
 	CodeChallengeMethod string
 	Nonce               string
 	SubjectID           uuid.UUID
-	SubjectUsername     string
+	// SessionID is the SSO session the person came with.
+	SessionID uuid.UUID
 }
 
 // AuthorizeResult is what the transport needs to redirect the browser back
@@ -97,7 +110,7 @@ type StoredCode struct {
 	ClientID            string
 	RedirectURI         string
 	SubjectID           uuid.UUID
-	SubjectUsername     string
+	SessionID           uuid.UUID
 	Scope               string
 	CodeChallenge       string
 	CodeChallengeMethod string

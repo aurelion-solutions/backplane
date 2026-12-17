@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/registry"
+	"github.com/aurelion-solutions/backplane/internal/core/workflows/registry"
 	"github.com/uptrace/bun"
 )
 

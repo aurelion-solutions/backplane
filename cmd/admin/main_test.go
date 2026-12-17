@@ -10,65 +10,39 @@ import (
 	"testing"
 
 	"github.com/aurelion-solutions/backplane/internal/inventory/directory_users"
-	"github.com/google/uuid"
-	"github.com/uptrace/bun"
-	"golang.org/x/crypto/bcrypt"
+	"github.com/aurelion-solutions/backplane/internal/inventory/directory_users/peopletest"
 )
 
-// memRepo keeps users in memory; SetCredential activates, as the real one does.
-type memRepo struct {
-	directory_users.Repository
-	users map[string]*directory_users.DirectoryUser
-}
-
-func (m *memRepo) GetByUsername(_ context.Context, _ bun.IDB, tenant uuid.UUID, username string) (*directory_users.DirectoryUser, error) {
-	if u, ok := m.users[username]; ok && u.TenantID == tenant {
-		return u, nil
-	}
-	return nil, directory_users.ErrNotFound
-}
-
-func (m *memRepo) Create(_ context.Context, _ bun.IDB, u *directory_users.DirectoryUser) error {
-	u.ID = uuid.New()
-	m.users[u.Username] = u
-	return nil
-}
-
-func (m *memRepo) SetCredential(_ context.Context, _ bun.IDB, id uuid.UUID, hash string) error {
-	for _, u := range m.users {
-		if u.ID == id {
-			u.PasswordHash, u.Status = hash, directory_users.StatusActive
-		}
-	}
-	return nil
-}
-
-func signsIn(u *directory_users.DirectoryUser, password string) bool {
-	return u.Status == directory_users.StatusActive &&
-		bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) == nil
-}
-
-func TestSetUserCreatesAnActiveUserInThePlatformTenant(t *testing.T) {
-	repo := &memRepo{users: map[string]*directory_users.DirectoryUser{}}
-	created, err := setUser(context.Background(), nil, repo, userSpec{Username: "admin", Password: "correct horse battery"})
+func TestSetUserMakesTheFirstAdministratorOfAProduct(t *testing.T) {
+	_, people := peopletest.New(map[string][]string{"atlas": {"admin", "viewer"}})
+	created, err := setUser(context.Background(), people, directory_users.CreatePayload{
+		Username: "admin", Email: "admin@example.com", Password: "correct horse battery", Roles: map[string]string{"atlas": "admin"},
+	})
 	if err != nil || !created {
 		t.Fatalf("setUser = %v, %v; want created", created, err)
 	}
-	u := repo.users["admin"]
-	if u.TenantID != platformTenant || !signsIn(u, "correct horse battery") {
-		t.Fatalf("user %+v cannot sign in to the platform tenant with the given password", u)
+	u, err := people.ByLogin(context.Background(), platformTenant, "admin")
+	if err != nil || u.Status != directory_users.StatusActive || u.Roles["atlas"] != "admin" {
+		t.Fatalf("got %+v, %v; want an active admin of Atlas in the platform tenant", u, err)
 	}
 }
 
-func TestSetUserGivesALockedOutUserANewPasswordWithoutASecondRow(t *testing.T) {
-	old := &directory_users.DirectoryUser{ID: uuid.New(), TenantID: platformTenant, Username: "admin", Status: directory_users.StatusSuspended}
-	repo := &memRepo{users: map[string]*directory_users.DirectoryUser{"admin": old}}
-	created, err := setUser(context.Background(), nil, repo, userSpec{Username: "admin", Password: "a brand new password"})
+func TestSetUserLetsALockedOutUserBackInWithoutASecondRow(t *testing.T) {
+	dir, people := peopletest.New(nil)
+	ctx := context.Background()
+	old, err := people.Create(ctx, platformTenant, directory_users.CreatePayload{Username: "admin", Email: "admin@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir.Users[old.ID].Status = directory_users.StatusSuspended
+
+	created, err := setUser(ctx, people, directory_users.CreatePayload{Username: "admin", Password: "a brand new password"})
 	if err != nil || created {
 		t.Fatalf("setUser = %v, %v; want the existing user updated", created, err)
 	}
-	if len(repo.users) != 1 || !signsIn(old, "a brand new password") {
-		t.Fatalf("the existing user did not get the new password and stay the only one: %+v", repo.users)
+	u := dir.Users[old.ID]
+	if len(dir.Users) != 1 || u.Status != directory_users.StatusActive || u.PasswordHash != "hash:a brand new password" || u.Email != "admin@example.com" {
+		t.Fatalf("got %+v of %d", u, len(dir.Users))
 	}
 }
 

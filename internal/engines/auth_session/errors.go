@@ -15,4 +15,7 @@ var (
 	// or absolute timeout. Separate from ErrInvalidSession so the caller
 	// can tell the user "your session timed out" vs "please sign in".
 	ErrSessionExpired = errors.New("auth_session: session expired")
+	// ErrSubjectRefused — the person may not sign in, whatever they proved:
+	// suspended, or gone.
+	ErrSubjectRefused = errors.New("auth_session: subject refused")
 )

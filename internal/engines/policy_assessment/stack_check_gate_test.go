@@ -27,9 +27,9 @@ func (h *countingHandler) Evaluate(context.Context, Request) (Output, error) {
 
 func gateEntry(requires ...string) Entry {
 	return Entry{
-		CartridgeRef: "ispm-data-quality",
+		CartridgeRef: "checks.data-quality",
 		Manifest: cartridges.Manifest{
-			RuleID:     "ispm_data_quality.evidence.missing_mfa_evidence",
+			RuleID:     "data_quality.evidence.missing_mfa_evidence",
 			Mechanism:  "opa",
 			StackCheck: &cartridges.StackCheck{Requires: requires},
 		},
@@ -84,7 +84,7 @@ func TestEvaluateEntry_NoStackCheck_DispatchesNormally(t *testing.T) {
 	d.Register(h)
 
 	entry := Entry{
-		CartridgeRef: "ispm-core-identity-posture",
+		CartridgeRef: "checks.identity",
 		Manifest:     cartridges.Manifest{RuleID: "r", Mechanism: "opa"},
 	}
 	out, err := d.EvaluateEntry(context.Background(), entry, Facts{})

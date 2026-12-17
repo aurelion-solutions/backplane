@@ -21,8 +21,8 @@ func (s *stubProvider) Materialize(_ cartridges.Ref) (string, error) { return ""
 func (s *stubProvider) Policies(ref cartridges.Ref) (map[string]cartridges.Manifest, error) {
 	return s.policies[ref.ID], nil
 }
-func (s *stubProvider) Pipelines(_ cartridges.Ref) ([]string, error) { return nil, nil }
-func (s *stubProvider) Apps(_ cartridges.Ref) (map[string]cartridges.AppCartridge, error) {
+func (s *stubProvider) Workflows(_ cartridges.Ref) ([]string, error) { return nil, nil }
+func (s *stubProvider) App(_ cartridges.Ref) (*cartridges.AppCartridge, error) {
 	return nil, nil
 }
 func (s *stubProvider) Config(_ cartridges.Ref) (cartridges.ConfigFragment, error) {

@@ -11,6 +11,7 @@ that has a contract (`interface.go`), a name → constructor registry
 | [`storage`](storage/) | Data-lake batch storage — `Storage` (write / read / delete / anti-join). File wired; S3 / Iceberg are stubs. |
 | [`llm`](llm/) | Streaming chat-completion provider — `Provider`. All backends (Anthropic / OpenAI / llama.cpp) are stubs today. |
 | [`mail`](mail/) | Transactional-email sender — `Sender`. File (dev outbox) and SMTP wired; Resend / Postmark / SES / SendGrid / Mailgun are stubs. |
+| [`itsm`](itsm/) | Outside system that keeps incidents — `System`. Jira Service Management, ServiceNow and BMC Helix ITSM wired; with `local` the backplane keeps them itself. |
 
 ## Layering rules
 

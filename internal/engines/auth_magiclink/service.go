@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -49,8 +50,10 @@ func NewService(users UserLookup, tokens TokenStore, delivery Delivery, linkBase
 // Start issues a sign-in link for email and hands it to the delivery
 // channel. **No enumeration**: it always returns nil whether or not the
 // address maps to a user — a link is only sent when it does. Works for
-// `invited` users (no password) — that is how they first sign in.
-func (s *Service) Start(ctx context.Context, tenantID uuid.UUID, email string) error {
+// `invited` users (no password) — that is how they first sign in. The link
+// carries returnTo, the page the person was on their way to; only a path
+// of the sign-in UI itself will do, anything else is dropped.
+func (s *Service) Start(ctx context.Context, tenantID uuid.UUID, email, returnTo string) error {
 	subject, err := s.users.ByEmail(ctx, tenantID, email)
 	if err != nil {
 		return err
@@ -73,7 +76,7 @@ func (s *Service) Start(ctx context.Context, tenantID uuid.UUID, email string) e
 	}); err != nil {
 		return err
 	}
-	return s.delivery.Send(ctx, subject.Email, s.link(raw))
+	return s.delivery.Send(ctx, subject.Email, s.link(raw, returnTo))
 }
 
 // Verify consumes a magic-link token (single-use) and returns the subject
@@ -97,15 +100,24 @@ func (s *Service) Verify(ctx context.Context, tenantID uuid.UUID, rawToken strin
 	}, nil
 }
 
-func (s *Service) link(rawToken string) string {
+func (s *Service) link(rawToken, returnTo string) string {
 	u, err := url.Parse(s.linkBase)
 	if err != nil {
 		return s.linkBase
 	}
 	q := u.Query()
 	q.Set("token", rawToken)
+	if localPath(returnTo) {
+		q.Set("return_to", returnTo)
+	}
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+// localPath says whether p is a path of the same site: `//host` and `/\\host`
+// a browser reads as another one.
+func localPath(p string) bool {
+	return strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "//") && !strings.HasPrefix(p, "/\\")
 }
 
 func randomToken() (string, error) {

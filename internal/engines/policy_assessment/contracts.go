@@ -14,7 +14,7 @@ package policy_assessment
 // not interpret it; the mechanism handler does.
 //
 // Facts is the canonical PDP input shared across every mechanism — see
-// schemas.go and the kernel RULE_CONTRACT.md.
+// schemas.go.
 type Request struct {
 	// Mechanism names the handler — "cedar", "sod",
 	// "llm_classification", …
@@ -91,8 +91,8 @@ type Output struct {
 // (dispatcher / mechanism telemetry — not a rule-level signal).
 //
 // Rule-level signals live inside Decision.Signals / ProjectedFact.Signals
-// as polymorphic `any` entries (plain string code or structured dict),
-// mirroring the kernel `Signal = str | dict` union. This struct is the
+// as polymorphic `any` entries (plain string code or structured dict).
+// This struct is the
 // normalized engine-side companion used by Output.Signals — when the
 // mechanism wants to surface a typed marker with severity/message
 // alongside the raw rule output.

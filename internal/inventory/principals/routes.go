@@ -45,6 +45,9 @@ func listAttributesHandler(svc *Service) echo.HandlerFunc {
 
 func listHandler(svc *Service) echo.HandlerFunc {
 	return func(c echo.Context) error {
+		if raw := c.QueryParam("employment_id"); raw != "" {
+			return ofEmployment(c, svc, raw)
+		}
 		limit := parseIntDefault(c.QueryParam("limit"), 100)
 		offset := parseIntDefault(c.QueryParam("offset"), 0)
 		items, total, err := svc.List(c.Request().Context(), limit, offset)
@@ -53,6 +56,24 @@ func listHandler(svc *Service) echo.HandlerFunc {
 		}
 		return c.JSON(http.StatusOK, ListResponse{Items: items, Total: total, Limit: limit, Offset: offset})
 	}
+}
+
+// ofEmployment answers with the principal of one employment, or none.
+func ofEmployment(c echo.Context, svc *Service, raw string) error {
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorBody(err))
+	}
+	out := ListResponse{Items: []*Principal{}, Limit: 1}
+	p, err := svc.OfEmployment(c.Request().Context(), id)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return c.JSON(http.StatusOK, out)
+	case err != nil:
+		return c.JSON(http.StatusInternalServerError, errorBody(err))
+	}
+	out.Items, out.Total = []*Principal{p}, 1
+	return c.JSON(http.StatusOK, out)
 }
 
 func createHandler(svc *Service) echo.HandlerFunc {

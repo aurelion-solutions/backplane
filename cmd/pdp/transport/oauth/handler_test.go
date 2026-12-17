@@ -43,11 +43,11 @@ func (fakeStore) Lookup(_ context.Context, _ uuid.UUID, clientID string) (*auth_
 
 func newServer(t *testing.T) *echo.Echo {
 	t.Helper()
-	signer, err := auth_oauth.NewSigner("", "test")
+	signer, err := auth_oauth.NewSigner("")
 	if err != nil {
 		t.Fatalf("signer: %v", err)
 	}
-	svc := auth_oauth.NewService(fakeStore{}, nil, signer, "http://localhost:8100", time.Hour, time.Minute)
+	svc := auth_oauth.NewService(fakeStore{}, nil, nil, signer, "http://localhost:8100", time.Hour, time.Minute)
 	e := echo.New()
 	RegisterRoutes(e.Group(""), Deps{Service: svc, DefaultTenant: devTenant})
 	return e
@@ -96,7 +96,8 @@ func TestTokenBasicAuth(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/token",
 		strings.NewReader(url.Values{"grant_type": {"client_credentials"}}.Encode()))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
-	req.SetBasicAuth("glyph-demo", "glyph-demo-secret")
+	// Form-encoded, as RFC 6749 §2.3.1 has it and strict clients send it.
+	req.SetBasicAuth("glyph%2Ddemo", "glyph%2Ddemo%2Dsecret")
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

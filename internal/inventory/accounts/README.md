@@ -44,14 +44,14 @@ by exactly one writer:
 
 | Column | Value vocabulary | Writer |
 |---|---|---|
-| `effective_state` | `not_exist / pending / blocked / invited / active` | `inventory_normalize.account` (from connector data); `access_apply` (sets `pending` when a command is shipped, until ingest confirms) |
+| `effective_state` | `not_exist / pending / blocked / invited / active` | `inventory_normalize.account` (from connector data); `access_apply` (what it saw in the system after a change) |
 | `desired_state`   | same | `policy_assessment.generative` |
 | `validated_state` | same | PDP validator (filters desired through deny grants, SoD, segregation rules) |
 
-`access_apply` reacts to `validated_state ≠ effective_state` — that's
-the working set it ships to connectors. The composite index
+`access_apply` works by [plans](../access_plans/), not by these columns.
+The composite index
 `ix_accounts_state_divergence (application_id, validated_state,
-effective_state)` backs that scan.
+effective_state)` backs a scan for rows where they part.
 
 Each column has a single-writer setter on the repository:
 `SetDesiredState`, `SetValidatedState`, `SetEffectiveState`. `Upsert`

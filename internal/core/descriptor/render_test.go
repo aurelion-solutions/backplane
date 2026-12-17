@@ -14,7 +14,7 @@ import (
 )
 
 // adApp builds the canonical Microsoft AD-style descriptor used
-// across happy-path tests. Mirrors the popular/apps/microsoft_ad
+// across happy-path tests. Mirrors the shared/apps/microsoft_ad
 // cartridge shape closely enough that any drift here is caught early.
 func adApp() cartridges.AppCartridge {
 	return cartridges.AppCartridge{

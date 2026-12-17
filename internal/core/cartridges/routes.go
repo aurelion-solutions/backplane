@@ -6,43 +6,33 @@ package cartridges
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 
 	"github.com/labstack/echo/v4"
 )
 
 // CartridgeListItem is one entry in GET /cartridges.
 type CartridgeListItem struct {
-	ID            string `json:"id"`
-	Version       string `json:"version,omitempty"`
-	PipelineCount int    `json:"pipeline_count"`
-	PolicyCount   int    `json:"policy_count"`
+	Ref
+	WorkflowCount int `json:"workflow_count"`
+	PolicyCount   int `json:"policy_count"`
 }
 
 // CartridgeDetail is the response of GET /cartridges/{id}.
 type CartridgeDetail struct {
-	ID            string `json:"id"`
-	Version       string `json:"version,omitempty"`
+	Ref
 	Root          string `json:"root"`
-	PipelineCount int    `json:"pipeline_count"`
+	WorkflowCount int    `json:"workflow_count"`
 	PolicyCount   int    `json:"policy_count"`
 }
 
-// PipelineFileItem is one entry in GET /cartridges/{id}/pipelines.
-type PipelineFileItem struct {
+// WorkflowFileItem is one entry in GET /cartridges/{id}/workflows.
+type WorkflowFileItem struct {
 	File string `json:"file"`
 	Path string `json:"path"`
-}
-
-// AppListItem is one entry in GET /cartridges/{id}/apps.
-type AppListItem struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Version     string `json:"version,omitempty"`
-	Connector   string `json:"connector"`
-	StatesCount int    `json:"states_count"`
-	FieldsCount int    `json:"fields_count"`
 }
 
 // RegisterRoutes mounts the cartridges read-only HTTP surface on g.
@@ -50,9 +40,8 @@ func RegisterRoutes(g *echo.Group, provider Provider) {
 	g.GET("/cartridges", listHandler(provider))
 	g.GET("/cartridges/:id", detailHandler(provider))
 	g.GET("/cartridges/:id/policies", listPoliciesHandler(provider))
-	g.GET("/cartridges/:id/pipelines", listPipelinesHandler(provider))
-	g.GET("/cartridges/:id/apps", listAppsHandler(provider))
-	g.GET("/cartridges/:id/apps/:app_id", appDetailHandler(provider))
+	g.GET("/cartridges/:id/workflows", listWorkflowsHandler(provider))
+	g.GET("/cartridges/:id/app", appHandler(provider))
 }
 
 func listHandler(p Provider) echo.HandlerFunc {
@@ -63,12 +52,11 @@ func listHandler(p Provider) echo.HandlerFunc {
 		}
 		out := make([]CartridgeListItem, 0, len(refs))
 		for _, ref := range refs {
-			pipes, _ := p.Pipelines(ref)
+			pipes, _ := p.Workflows(ref)
 			pols, _ := p.Policies(ref)
 			out = append(out, CartridgeListItem{
-				ID:            ref.ID,
-				Version:       ref.Version,
-				PipelineCount: len(pipes),
+				Ref:           ref,
+				WorkflowCount: len(pipes),
 				PolicyCount:   len(pols),
 			})
 		}
@@ -78,21 +66,26 @@ func listHandler(p Provider) echo.HandlerFunc {
 
 func detailHandler(p Provider) echo.HandlerFunc {
 	return func(c echo.Context) error {
-		ref := Ref{ID: c.Param("id")}
-		root, err := p.Materialize(ref)
+		refs, err := p.List()
 		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				return c.JSON(http.StatusNotFound, errorBody(err))
-			}
 			return c.JSON(http.StatusInternalServerError, errorBody(err))
 		}
-		pipes, _ := p.Pipelines(ref)
+		id := c.Param("id")
+		at := slices.IndexFunc(refs, func(r Ref) bool { return r.ID == id })
+		if at < 0 {
+			return c.JSON(http.StatusNotFound, errorBody(fmt.Errorf("%w: %q", ErrNotFound, id)))
+		}
+		ref := refs[at]
+		root, err := p.Materialize(ref)
+		if err != nil {
+			return c.JSON(http.StatusInternalServerError, errorBody(err))
+		}
+		pipes, _ := p.Workflows(ref)
 		pols, _ := p.Policies(ref)
 		return c.JSON(http.StatusOK, CartridgeDetail{
-			ID:            ref.ID,
-			Version:       ref.Version,
+			Ref:           ref,
 			Root:          root,
-			PipelineCount: len(pipes),
+			WorkflowCount: len(pipes),
 			PolicyCount:   len(pols),
 		})
 	}
@@ -116,19 +109,19 @@ func listPoliciesHandler(p Provider) echo.HandlerFunc {
 	}
 }
 
-func listPipelinesHandler(p Provider) echo.HandlerFunc {
+func listWorkflowsHandler(p Provider) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		ref := Ref{ID: c.Param("id")}
-		paths, err := p.Pipelines(ref)
+		paths, err := p.Workflows(ref)
 		if err != nil {
 			if errors.Is(err, ErrNotFound) {
 				return c.JSON(http.StatusNotFound, errorBody(err))
 			}
 			return c.JSON(http.StatusInternalServerError, errorBody(err))
 		}
-		out := make([]PipelineFileItem, 0, len(paths))
+		out := make([]WorkflowFileItem, 0, len(paths))
 		for _, p := range paths {
-			out = append(out, PipelineFileItem{
+			out = append(out, WorkflowFileItem{
 				File: filepath.Base(p),
 				Path: p,
 			})
@@ -137,45 +130,17 @@ func listPipelinesHandler(p Provider) echo.HandlerFunc {
 	}
 }
 
-func listAppsHandler(p Provider) echo.HandlerFunc {
+func appHandler(p Provider) echo.HandlerFunc {
 	return func(c echo.Context) error {
-		ref := Ref{ID: c.Param("id")}
-		apps, err := p.Apps(ref)
+		app, err := p.App(Ref{ID: c.Param("id")})
 		if err != nil {
 			if errors.Is(err, ErrNotFound) {
 				return c.JSON(http.StatusNotFound, errorBody(err))
 			}
 			return c.JSON(http.StatusInternalServerError, errorBody(err))
 		}
-		out := make([]AppListItem, 0, len(apps))
-		for _, a := range apps {
-			out = append(out, AppListItem{
-				ID:          a.Manifest.ID,
-				Name:        a.Manifest.Name,
-				Version:     a.Manifest.Version,
-				Connector:   a.Manifest.Connector,
-				StatesCount: len(a.Account.States),
-				FieldsCount: len(a.Descriptor.Fields),
-			})
-		}
-		return c.JSON(http.StatusOK, out)
-	}
-}
-
-func appDetailHandler(p Provider) echo.HandlerFunc {
-	return func(c echo.Context) error {
-		ref := Ref{ID: c.Param("id")}
-		appID := c.Param("app_id")
-		apps, err := p.Apps(ref)
-		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				return c.JSON(http.StatusNotFound, errorBody(err))
-			}
-			return c.JSON(http.StatusInternalServerError, errorBody(err))
-		}
-		app, ok := apps[appID]
-		if !ok {
-			return c.JSON(http.StatusNotFound, errorBody(errors.New("app cartridge not found")))
+		if app == nil {
+			return c.JSON(http.StatusNotFound, errorBody(errors.New("the cartridge does not say how an application's accounts are made")))
 		}
 		return c.JSON(http.StatusOK, app)
 	}

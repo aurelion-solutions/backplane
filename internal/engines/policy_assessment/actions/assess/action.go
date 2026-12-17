@@ -15,7 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/registry"
+	"github.com/aurelion-solutions/backplane/internal/core/cartridges"
+	"github.com/aurelion-solutions/backplane/internal/core/workflows/registry"
 	"github.com/aurelion-solutions/backplane/internal/engines/owner_assignment"
 	"github.com/aurelion-solutions/backplane/internal/engines/policy_assessment"
 	"github.com/aurelion-solutions/backplane/internal/engines/risk"
@@ -1221,13 +1222,24 @@ func stampTriage(f *findings.Finding, ref targetRef, entry policy_assessment.Ent
 	}
 	scored := risk.Score(risk.Input{
 		Severity:   f.Severity,
-		Kind:       f.Kind,
+		Rule:       ruleFactors(entry.Manifest.Finding),
 		Privileged: ref.isPrivileged,
 		MFAEnabled: ref.mfaEnabled,
 		Active:     ref.isActive,
 	})
 	f.PriorityScore = scored.Score
 	f.PriorityFactors = toFindingFactors(scored.Factors)
+}
+
+func ruleFactors(fm *cartridges.FindingMeta) []risk.Factor {
+	if fm == nil {
+		return nil
+	}
+	out := make([]risk.Factor, len(fm.PriorityFactors))
+	for i, p := range fm.PriorityFactors {
+		out[i] = risk.Factor{Name: p.Name, Points: p.Points}
+	}
+	return out
 }
 
 func toFindingFactors(in []risk.Factor) []findings.PriorityFactor {

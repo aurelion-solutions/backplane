@@ -13,10 +13,32 @@ authentication must survive even if the product is deleted.
 
 | Field | Holds |
 |---|---|
-| `(tenant_id, username)` | Natural key. Username is unique within a tenant. |
+| `username`, `email` | Either signs the person in, whatever its case. Neither may be another person's username **or** email. |
 | `password_hash` | bcrypt hash (cost + salt embedded; self-contained). Empty for a passwordless / invited user. Verified constant-time in [`engines/auth_password`](../../engines/auth_password/) — never here. |
 | `status` | `active` (may sign in) / `suspended` / `invited` (provisioned, no credential yet). |
-| `email` / `display_name` | Profile attributes for claims / the console. |
+| `display_name` | The name shown to people. |
+| `signed_in_at` | When they last signed in. |
+| `roles` | One role in each product they may use (`directory_user_roles`). |
+
+## Roles
+
+A product is an OAuth client, and its cartridge declares what a person may
+be in it: `roles: [admin, viewer]` in `clients/<product>.yaml`. A product
+that declares roles lets in only people given one of them; the role comes to
+it as the `role` claim of the id_token.
+
+## API
+
+| Request | What it does |
+|---|---|
+| `GET /directory-users?q=&team_id=&client_id=&status=&limit=&offset=` | People by username; `q` is a part of a username, email or name |
+| `POST /directory-users` | Adds a person with their roles. No password: they are `invited` and get in by a sign-in link |
+| `GET /directory-users/{id}` | One person |
+| `PATCH /directory-users/{id}` | `email`, `display_name`, `password`, `suspended` |
+| `PUT` / `DELETE /directory-users/{id}/roles/{client_id}` | Their role in a product |
+
+Another email, another password and being suspended end every platform
+session the person has.
 
 ## No principal FK — the link is reconciled, not stored
 
@@ -45,6 +67,8 @@ Lens audits their posture, Journey runs lifecycle on them.
 - Sessions and the login ceremony — `session-management` + the
   authorization-code cut, surfaced through Glyph.
 
-State only: `model.go` + `repository.go`, no business logic. The seed
-row (`alex.rivera`, migration `20260607130000_directory_users`) is a
-demo user proving password authentication end-to-end.
+- Teams — [`teams`](../teams/).
+
+`service.go` is the only writer of people and roles and emits
+`inventory.directory_user.*`. `peopletest` is the directory in memory, for
+tests of what is built on it.

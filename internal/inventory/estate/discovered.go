@@ -69,7 +69,7 @@ func (s *Service) Discovered(ctx context.Context, linked Linked) ([]DiscoveredWi
 }
 
 // Found is one object a system could be made of, linked or not;
-// ErrNotFound when there is no such object, it is gone, or it is of a
+// ErrNotFound when there is no such object, it is gone or only expected, or it is of a
 // kind no system is made of.
 func (s *Service) Found(ctx context.Context, id string) (*DiscoveredWire, error) {
 	named, err := s.repo.Aliases(ctx, s.db, []string{id})
@@ -83,7 +83,7 @@ func (s *Service) Found(ctx context.Context, id string) (*DiscoveredWire, error)
 	if err != nil {
 		return nil, err
 	}
-	if len(got) == 0 || got[0].Gone || !isSystemKind(got[0].Kind) {
+	if len(got) == 0 || got[0].Gone || got[0].ExpectedBy != "" || !isSystemKind(got[0].Kind) {
 		return nil, ErrNotFound
 	}
 	out, err := s.discovered(ctx, got)

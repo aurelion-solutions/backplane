@@ -28,9 +28,6 @@ func (f fakeRepo) List(_ context.Context, _ bun.IDB, _ uuid.UUID, _, _ int) ([]*
 	return f.rows, len(f.rows), nil
 }
 func (f fakeRepo) Upsert(context.Context, bun.IDB, *OAuthClient) error { return nil }
-func (f fakeRepo) ListActiveByCartridge(context.Context, bun.IDB, string) ([]*OAuthClient, error) {
-	return nil, nil
-}
 func (f fakeRepo) ListActiveManaged(context.Context, bun.IDB) ([]*OAuthClient, error) {
 	return nil, nil
 }

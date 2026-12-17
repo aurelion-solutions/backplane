@@ -27,8 +27,10 @@ type Signer struct {
 
 // NewSigner builds an RS256 signer. An empty pemKey generates an
 // ephemeral 2048-bit RSA key (dev only — tokens stop validating after a
-// restart). kid labels the key.
-func NewSigner(pemKey, kid string) (*Signer, error) {
+// restart). The kid is the key's thumbprint (RFC 7638): another key has
+// another kid, so whoever keeps the public set fetches it again instead
+// of holding a good token to a key that is gone.
+func NewSigner(pemKey string) (*Signer, error) {
 	var raw *rsa.PrivateKey
 	if pemKey == "" {
 		k, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -43,30 +45,30 @@ func NewSigner(pemKey, kid string) (*Signer, error) {
 		}
 		raw = k
 	}
-	return newSignerFromRSA(raw, kid)
+	return newSignerFromRSA(raw)
 }
 
-func newSignerFromRSA(raw *rsa.PrivateKey, kid string) (*Signer, error) {
+func newSignerFromRSA(raw *rsa.PrivateKey) (*Signer, error) {
 	alg := jwa.RS256()
 	priv, err := jwk.Import(raw)
 	if err != nil {
 		return nil, fmt.Errorf("auth_oauth: import signing key: %w", err)
 	}
-	if err := setKeyMeta(priv, kid, alg); err != nil {
+	if err := setKeyMeta(priv, alg); err != nil {
 		return nil, err
 	}
 	pub, err := jwk.PublicKeyOf(priv)
 	if err != nil {
 		return nil, fmt.Errorf("auth_oauth: derive public key: %w", err)
 	}
-	if err := setKeyMeta(pub, kid, alg); err != nil {
+	if err := setKeyMeta(pub, alg); err != nil {
 		return nil, err
 	}
 	return &Signer{priv: priv, pub: pub, alg: alg}, nil
 }
 
-func setKeyMeta(k jwk.Key, kid string, alg jwa.SignatureAlgorithm) error {
-	if err := k.Set(jwk.KeyIDKey, kid); err != nil {
+func setKeyMeta(k jwk.Key, alg jwa.SignatureAlgorithm) error {
+	if err := jwk.AssignKeyID(k); err != nil {
 		return err
 	}
 	if err := k.Set(jwk.AlgorithmKey, alg); err != nil {

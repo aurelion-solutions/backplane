@@ -2,10 +2,10 @@
 //
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package account is the inventory_normalize.account orchestrator
-// action. On every inventory.ingest.batch_received event for
-// dataset_type=account the matcher fires a one-step pipeline whose
-// single step is this action.
+// Package account is the inventory_normalize.account workflow
+// action. Every inventory.ingest.batch_received event for
+// dataset_type=account starts a one-step workflow whose single
+// step is this action.
 //
 // What the action does:
 //

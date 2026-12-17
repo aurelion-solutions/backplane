@@ -131,10 +131,22 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*Issued, error) {
 // session. Failures collapse to ErrInvalidSession (unknown / revoked) or
 // ErrSessionExpired (idle / absolute).
 func (s *Service) Resolve(ctx context.Context, tenantID uuid.UUID, token string) (*Session, error) {
+	sess, err := s.store.GetByTokenHash(ctx, tenantID, hashToken(token))
+	return s.live(ctx, sess, err)
+}
+
+// ResolveByID is Resolve for a product the person signed in to: it holds
+// the session's id, not the cookie. What the person does in the product
+// keeps the session from going idle just the same.
+func (s *Service) ResolveByID(ctx context.Context, tenantID, id uuid.UUID) (*Session, error) {
+	sess, err := s.store.GetByID(ctx, tenantID, id)
+	return s.live(ctx, sess, err)
+}
+
+// live is the session looked up, touched, when it still stands.
+func (s *Service) live(ctx context.Context, sess *Session, err error) (*Session, error) {
 	cfg := s.cfg()
 	now := s.now()
-
-	sess, err := s.store.GetByTokenHash(ctx, tenantID, hashToken(token))
 	if err != nil {
 		return nil, fmt.Errorf("auth_session: lookup session: %w", err)
 	}
@@ -144,7 +156,8 @@ func (s *Service) Resolve(ctx context.Context, tenantID uuid.UUID, token string)
 	if now.After(sess.ExpiresAt) {
 		return nil, ErrSessionExpired
 	}
-	if cfg.IdleTimeout > 0 && now.Sub(sess.LastSeenAt) > cfg.IdleTimeout {
+	// Whoever asked to be kept signed in is, however long they are away.
+	if !sess.RememberMe && cfg.IdleTimeout > 0 && now.Sub(sess.LastSeenAt) > cfg.IdleTimeout {
 		return nil, ErrSessionExpired
 	}
 

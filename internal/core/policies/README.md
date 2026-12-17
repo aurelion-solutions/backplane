@@ -23,13 +23,13 @@ For every cartridge served by the provider:
 4. For each PG-active row whose rule_id no longer appears in the
    manifest, `MarkRemoved` (soft-delete, metadata preserved).
 
-The Rego body is never read here — only metadata. PDP / worker reload
-the actual `.rego` files via their own `cartridges.Watcher`.
+The Rego body is never read here — only metadata. The processes that
+evaluate policies (PDP, worker) read the rule files themselves.
 
 ## Cluster-wide singleton
 
 `RunSyncLoop` wraps each tick in a `pg_try_advisory_lock(AURELPOL)` —
-same pattern as `orchestrator/beat`. N replicas of backplane all tick
+same pattern as `core/oauth_clients`. N replicas of backplane all tick
 on schedule; only one acquires the lock and reconciles. The others
 log `Skipped` and exit the tick. Failover is implicit — whichever
 replica grabs the lock on the next tick is the new singleton.

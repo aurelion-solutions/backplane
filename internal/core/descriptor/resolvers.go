@@ -14,6 +14,9 @@ type ResolverInput struct {
 	Value       string
 	Principal   any
 	Application map[string]any
+	// MaxLength is what the recipe truncates the field to; 0 for any
+	// length. What a resolver returns must still fit.
+	MaxLength int
 }
 
 // Resolver picks the final value when the rendered+transformed

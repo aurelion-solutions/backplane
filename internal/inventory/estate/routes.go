@@ -14,13 +14,15 @@ import (
 )
 
 // RegisterRoutes mounts /estate under g; linked says which objects a
-// system is made of.
-func RegisterRoutes(g *echo.Group, svc *Service, linked Linked) {
+// system is made of, product which product a request is from.
+func RegisterRoutes(g *echo.Group, svc *Service, linked Linked, product func(echo.Context) string) {
 	g.GET("/estate/discovered", discoveredHandler(svc, linked))
 	g.GET("/estate/changes", changesHandler(svc))
 	g.GET("/estate/landings", landingsHandler(svc))
 	g.GET("/estate/sightings", sightingsHandler(svc))
 	g.PUT("/estate/sites", giveHandler(svc))
+	g.PUT("/estate/expected", expectHandler(svc, product))
+	g.PATCH("/estate/labels", relabelHandler(svc))
 	g.POST("/estate/sites/rename", renameSiteHandler(svc))
 }
 
@@ -142,6 +144,47 @@ func giveHandler(svc *Service) echo.HandlerFunc {
 			return failed(c, err)
 		}
 		return c.JSON(http.StatusOK, GivenWire{Given: given})
+	}
+}
+
+func expectHandler(svc *Service, product func(echo.Context) string) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		var req ExpectRequest
+		if err := c.Bind(&req); err != nil || req.Objects == nil {
+			return bad(c, "objects are all the product expects, an empty list for nothing")
+		}
+		expected := make([]Expectation, 0, len(req.Objects))
+		for _, o := range req.Objects {
+			expected = append(expected, Expectation(o))
+		}
+		err := svc.Expect(c.Request().Context(), product(c), expected)
+		if errors.Is(err, ErrBadExpected) {
+			return bad(c, err.Error())
+		}
+		if errors.Is(err, ErrExpectedElsewhere) {
+			return c.JSON(http.StatusConflict, map[string]string{"detail": err.Error()})
+		}
+		if err != nil {
+			return failed(c, err)
+		}
+		return c.NoContent(http.StatusNoContent)
+	}
+}
+
+func relabelHandler(svc *Service) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		var req RelabelRequest
+		if err := c.Bind(&req); err != nil || len(req.IDs) == 0 {
+			return bad(c, "ids are the objects to label, set the labels by key, remove a list of keys")
+		}
+		changed, err := svc.Relabel(c.Request().Context(), req.IDs, Relabeling{Set: req.Set, Remove: req.Remove})
+		if errors.Is(err, ErrBadLabels) {
+			return bad(c, err.Error())
+		}
+		if err != nil {
+			return failed(c, err)
+		}
+		return c.JSON(http.StatusOK, RelabeledWire{Changed: changed})
 	}
 }
 

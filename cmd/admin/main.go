@@ -5,12 +5,14 @@
 // Command admin is the operator's tool for what has to exist before anyone
 // can sign in.
 //
-//	admin user set <username> [--email <email>] [--display-name <name>]
+//	admin user set <username> [--email <email>] [--display-name <name>] [--role <product>=<role>]...
 //
 // `user set` gives the user in the platform tenant the password read from
-// the first line of standard input, creating the user when there is none,
-// and makes the user active. It is how the first administrator is made, and
-// how a locked-out one gets back in.
+// the first line of standard input and the roles named, creating the user
+// when there is none, and lets a suspended one back in. It is how the first
+// administrator is made, and how a locked-out one gets back in. A new user
+// needs an email. A product is known once backplane has run with its
+// client in the cartridges.
 //
 // Reads the same secret store as backplane; see internal/platform/
 // secretmanagers.
@@ -34,16 +36,17 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/core/postgres"
 	"github.com/aurelion-solutions/backplane/internal/engines/auth_password"
 	"github.com/aurelion-solutions/backplane/internal/inventory/directory_users"
+	"github.com/aurelion-solutions/backplane/internal/inventory/oauth_clients"
+	"github.com/aurelion-solutions/backplane/internal/inventory/sessions"
 	"github.com/aurelion-solutions/backplane/internal/platform/secretmanagers"
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
-	"github.com/uptrace/bun"
 )
 
 // platformTenant is the tenant pdp signs people in to (pdp's devTenant).
 var platformTenant = uuid.MustParse("00000000-0000-0000-0000-000000000001")
 
-const usage = "usage: admin user set <username> [--email <email>] [--display-name <name>] < password"
+const usage = "usage: admin user set <username> [--email <email>] [--display-name <name>] [--role <product>=<role>]... < password"
 
 func main() {
 	log := logger.New(os.Stderr, "info")
@@ -61,6 +64,15 @@ func run(args []string, stdin io.Reader, log *slog.Logger) error {
 	fs := flag.NewFlagSet("user set", flag.ContinueOnError)
 	email := fs.String("email", "", "email address")
 	displayName := fs.String("display-name", "", "name shown to people")
+	roles := map[string]string{}
+	fs.Func("role", "role in a product, <product>=<role>; may be repeated", func(v string) error {
+		product, role, ok := strings.Cut(v, "=")
+		if !ok || product == "" || role == "" {
+			return errors.New("want <product>=<role>")
+		}
+		roles[product] = role
+		return nil
+	})
 	if err := fs.Parse(args[3:]); err != nil {
 		return fmt.Errorf("%w\n%s", err, usage)
 	}
@@ -86,8 +98,16 @@ func run(args []string, stdin io.Reader, log *slog.Logger) error {
 	}
 	defer func() { _ = db.Close() }()
 
-	created, err := setUser(ctx, db, directory_users.NewRepository(), userSpec{
-		Username: username, Email: *email, DisplayName: *displayName, Password: password,
+	people := directory_users.NewService(directory_users.Deps{
+		Repo:         directory_users.NewRepository(),
+		InTx:         directory_users.BunTx(db),
+		Products:     oauth_clients.NewRoles(directory_users.ErrUnknownClient),
+		Sessions:     sessions.NewRepository(),
+		HashPassword: auth_password.HashPassword,
+		Log:          log,
+	})
+	created, err := setUser(ctx, people, directory_users.CreatePayload{
+		Username: username, Email: *email, DisplayName: *displayName, Password: password, Roles: roles,
 	})
 	if err != nil {
 		return err
@@ -112,43 +132,38 @@ func readPassword(r io.Reader) (string, error) {
 	return password, nil
 }
 
-type userSpec struct {
-	Username    string
-	Email       string
-	DisplayName string
-	Password    string
-}
-
-// setUser gives spec.Username the password, creating the user when absent;
-// it reports whether the user was created.
-func setUser(ctx context.Context, db bun.IDB, repo directory_users.Repository, spec userSpec) (bool, error) {
+// setUser makes the person as spec says, or gives the one who signs in with
+// spec.Username the password and whatever else spec names; it reports
+// whether the user was created.
+func setUser(ctx context.Context, people *directory_users.Service, spec directory_users.CreatePayload) (bool, error) {
 	if spec.Username == "" {
 		return false, errors.New("username is empty")
 	}
-	hash, err := auth_password.HashPassword(spec.Password)
-	if err != nil {
-		return false, fmt.Errorf("hash password: %w", err)
-	}
-	u, err := repo.GetByUsername(ctx, db, platformTenant, spec.Username)
-	switch {
-	case errors.Is(err, directory_users.ErrNotFound):
-		err = repo.Create(ctx, db, &directory_users.DirectoryUser{
-			TenantID:     platformTenant,
-			Username:     spec.Username,
-			Email:        spec.Email,
-			DisplayName:  spec.DisplayName,
-			PasswordHash: hash,
-			Status:       directory_users.StatusActive,
-		})
-		if err != nil {
+	u, err := people.ByLogin(ctx, platformTenant, spec.Username)
+	if errors.Is(err, directory_users.ErrNotFound) {
+		if _, err := people.Create(ctx, platformTenant, spec); err != nil {
 			return false, fmt.Errorf("create user: %w", err)
 		}
 		return true, nil
-	case err != nil:
+	}
+	if err != nil {
 		return false, fmt.Errorf("look up user: %w", err)
 	}
-	if err := repo.SetCredential(ctx, db, u.ID, hash); err != nil {
-		return false, fmt.Errorf("set password: %w", err)
+	suspended := false
+	patch := directory_users.PatchPayload{Password: &spec.Password, Suspended: &suspended}
+	if spec.Email != "" {
+		patch.Email = &spec.Email
+	}
+	if spec.DisplayName != "" {
+		patch.DisplayName = &spec.DisplayName
+	}
+	if _, err := people.Update(ctx, platformTenant, u.ID, patch); err != nil {
+		return false, fmt.Errorf("update user: %w", err)
+	}
+	for product, role := range spec.Roles {
+		if _, err := people.SetRole(ctx, platformTenant, u.ID, product, role); err != nil {
+			return false, fmt.Errorf("give role: %w", err)
+		}
 	}
 	return false, nil
 }

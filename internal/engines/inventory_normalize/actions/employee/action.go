@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/registry"
+	"github.com/aurelion-solutions/backplane/internal/core/workflows/registry"
 	"github.com/aurelion-solutions/backplane/internal/inventory/employee_provider_mappings"
 	"github.com/aurelion-solutions/backplane/internal/inventory/employment_record_matches"
 	"github.com/aurelion-solutions/backplane/internal/inventory/employments"

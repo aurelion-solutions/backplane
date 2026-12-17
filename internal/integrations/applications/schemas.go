@@ -12,7 +12,6 @@ import (
 
 // codeRe enforces a kebab/snake-friendly slug pattern: starts with
 // lower-alnum, rest may include lower-alnum, underscore, hyphen.
-// Matches kernel's CODE_PATTERN byte-for-byte.
 var codeRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // CreatePayload is the POST /applications body.

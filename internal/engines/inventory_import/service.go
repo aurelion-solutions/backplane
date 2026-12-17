@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/registry"
+	"github.com/aurelion-solutions/backplane/internal/core/workflows/registry"
 	"github.com/aurelion-solutions/backplane/internal/engines/inventory_ingest"
 )
 
@@ -63,8 +63,9 @@ func NewService(d Deps) (*Service, error) {
 //
 // Sequencing:
 //
-//  1. inventory_ingest.Process with SkipEvent=true — writes lake
-//     plus audit row, suppresses the async MQ trigger.
+//  1. inventory_ingest.Process with SkipEvent and WriteUnchanged — writes
+//     every record to the lake plus the audit row, suppresses the
+//     async MQ trigger.
 //  2. Look up the normalize action for dataset_type. Unknown
 //     dataset_types are rejected.
 //  3. Open one bun transaction and dispatch the action with the
@@ -81,6 +82,9 @@ func (s *Service) Process(ctx context.Context, in HTTPRequest) (HTTPResponse, er
 		CorrelationID: in.CorrelationID,
 		Records:       in.Records,
 		SkipEvent:     true,
+		// The same file may come again because normalize failed the
+		// first time: it has to reach the tables then.
+		WriteUnchanged: true,
 	}
 	ingestResult, err := s.deps.Ingest.Process(ctx, ingestReq)
 	if err != nil {
@@ -92,17 +96,8 @@ func (s *Service) Process(ctx context.Context, in HTTPRequest) (HTTPResponse, er
 		return HTTPResponse{}, fmt.Errorf("inventory_import: no normalize handler for dataset_type %q", in.DatasetType)
 	}
 
-	// Re-importing an identical batch hits inventory_ingest's
-	// anti-join and produces an empty write-set — `lake_ref` comes
-	// back nil. There is nothing for normalize to read, so skip the
-	// dispatch entirely and surface that "everything already on
-	// file" as a zero-counter normalize result instead of feeding
-	// the action an empty lake_ref it then rejects.
 	if ingestResult.LakeRef == nil {
-		return HTTPResponse{
-			Ingest:    *ingestResult,
-			Normalize: map[string]any{"skipped_no_changes": true},
-		}, nil
+		return HTTPResponse{}, fmt.Errorf("inventory_import: batch %s has no lake ref", ingestResult.BatchID)
 	}
 
 	args := map[string]any{
@@ -117,10 +112,10 @@ func (s *Service) Process(ctx context.Context, in HTTPRequest) (HTTPResponse, er
 			Ctx: ctx,
 			Tx:  tx,
 			Log: s.deps.Log,
-			// PipelineRunID / StepRunID stay zero — this is a
-			// synthetic dispatch, not a real pipeline run.
-			PipelineRunID: uuid.Nil,
-			StepRunID:     uuid.Nil,
+			// RunID / StepID stay zero — this is a
+			// synthetic dispatch, not a step of a workflow run.
+			RunID:  uuid.Nil,
+			StepID: uuid.Nil,
 		}
 		out, err := s.deps.Actions.Dispatch(pair.engine, pair.action, args, actCtx)
 		if err != nil {

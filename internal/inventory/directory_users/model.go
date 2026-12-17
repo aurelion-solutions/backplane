@@ -23,7 +23,8 @@ const (
 // DirectoryUser is a local human user in Glyph's authentication
 // directory.
 //
-// Natural key: (TenantID, Username). PasswordHash is a bcrypt hash
+// A person signs in with the Username or the Email, whatever its case;
+// neither may be the Username or the Email of another. PasswordHash is a bcrypt hash
 // (self-contained: cost + salt embedded); it is empty for a user with no
 // password (passwordless / invited). Verification is constant-time and
 // happens in engines/auth_password — never here.
@@ -43,4 +44,20 @@ type DirectoryUser struct {
 	Status       string    `bun:"status,notnull"`
 	CreatedAt    time.Time `bun:"created_at,nullzero,notnull,default:current_timestamp"`
 	UpdatedAt    time.Time `bun:"updated_at,nullzero,notnull,default:current_timestamp"`
+	// SignedInAt is when the person last signed in; nil until they do.
+	SignedInAt *time.Time `bun:"signed_in_at"`
+
+	// Roles is the person's role in each product, client id → role; the
+	// repository fills it on every read.
+	Roles map[string]string `bun:"-"`
+}
+
+// UserRole is the one role a person has in a product. The product is an
+// OAuth client, and the role is one of those the client declares.
+type UserRole struct {
+	bun.BaseModel `bun:"table:directory_user_roles,alias:dur"`
+
+	UserID   uuid.UUID `bun:"user_id,pk,type:uuid"`
+	ClientID string    `bun:"client_id,pk"`
+	Role     string    `bun:"role,notnull"`
 }

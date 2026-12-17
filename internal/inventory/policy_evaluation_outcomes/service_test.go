@@ -44,8 +44,8 @@ func baseParams() RecordParams {
 	ref := uuid.New()
 	return RecordParams{
 		AssessmentRunID: uuid.New(),
-		CartridgeID:     "ispm-core-identity-posture",
-		RuleID:          "ispm_core_identity_posture.lifecycle.terminated_subject_access",
+		CartridgeID:     "checks.identity",
+		RuleID:          "identity.lifecycle.terminated_subject_access",
 		TargetType:      TargetAccount,
 		TargetRef:       &ref,
 		TargetKey:       "alice@corp",

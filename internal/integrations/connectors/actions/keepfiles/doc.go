@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package keepfiles ships the pipeline action connectors.keep_files: it
+// Package keepfiles ships the workflow action connectors.keep_files: it
 // reads a batch of agents' files messages from the lake and keeps each
 // in connector_files.
 //

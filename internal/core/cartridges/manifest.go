@@ -35,6 +35,10 @@ type Manifest struct {
 	// strings; matching is "every tag in policy.tags must appear in
 	// request.facets" (subset containment).
 	Tags []string `json:"tags,omitempty"`
+	// Gives is what the policy hands out instead of a verdict: "access"
+	// says it names the accounts a principal is to have. Such a policy is
+	// read by access_generate and by no assessment or decision.
+	Gives string `json:"gives,omitempty"`
 	// Body is the open-ended payload mechanism handlers consume —
 	// policy_file for cedar, prompt_file + response_schema for
 	// llm_classification, weights + thresholds for risk_scoring, etc.
@@ -64,6 +68,10 @@ type Manifest struct {
 	BasePath string `json:"-"`
 }
 
+// GivesAccess is Manifest.Gives of a policy that names the accounts a
+// principal is to have.
+const GivesAccess = "access"
+
 // StackCheck declares the truth-stack inputs a policy requires to be
 // evaluable. Requires lists truth-input keys (e.g. "mfa_evidence");
 // the engine marks the evaluation not_evaluable when any is absent.
@@ -78,6 +86,15 @@ type FindingMeta struct {
 	Title       string `json:"title,omitempty"`
 	Severity    string `json:"severity,omitempty"`
 	Remediation string `json:"remediation,omitempty"`
+	// PriorityFactors are the points a finding of this rule gets on top of
+	// those any finding gets for its severity and its account.
+	PriorityFactors []PriorityFactor `json:"priority_factors,omitempty"`
+}
+
+// PriorityFactor is one named share of a finding's priority.
+type PriorityFactor struct {
+	Name   string `json:"name"`
+	Points int    `json:"points"`
 }
 
 // loadManifest reads one .meta.json sidecar and validates the minimum
@@ -102,6 +119,16 @@ func loadManifest(path string) (Manifest, error) {
 	}
 	if m.Mechanism == "" {
 		return Manifest{}, fmt.Errorf("%w: %q: mechanism is required", ErrInvalidManifest, path)
+	}
+	if m.Gives != "" && m.Gives != GivesAccess {
+		return Manifest{}, fmt.Errorf("%w: %q: gives is %q or left out, not %q", ErrInvalidManifest, path, GivesAccess, m.Gives)
+	}
+	if m.Finding != nil {
+		for _, f := range m.Finding.PriorityFactors {
+			if f.Name == "" || f.Points == 0 {
+				return Manifest{}, fmt.Errorf("%w: %q: each of finding.priority_factors has a name and points", ErrInvalidManifest, path)
+			}
+		}
 	}
 	return m, nil
 }

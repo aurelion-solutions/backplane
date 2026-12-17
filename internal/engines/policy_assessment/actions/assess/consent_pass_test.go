@@ -47,7 +47,7 @@ func (f *fakeOwnerTerminus) Resolve(_ context.Context, principalID uuid.UUID) (s
 }
 
 const consentTerminatedRego = `
-package ispm_consent_grants.grant.consent_owner_terminated
+package consents.grant.consent_owner_terminated
 import future.keywords.if
 default decision := null
 decision := result if {
@@ -67,12 +67,12 @@ func buildConsentPolicyStore(t *testing.T) (*policy_assessment.Store, *policy_as
 	dir := t.TempDir()
 	manifest := writePolicyFiles(t, dir,
 		"consent_owner_terminated",
-		"ispm_consent_grants.grant.consent_owner_terminated",
+		"consents.grant.consent_owner_terminated",
 		consentTerminatedRego,
 		[]string{"assessment", "scope:consent", "consent:grant"},
 		nil,
 	)
-	return buildStoreAndDispatcher(t, "ispm-consent-grants", []cartridges.Manifest{manifest})
+	return buildStoreAndDispatcher(t, "checks.consents", []cartridges.Manifest{manifest})
 }
 
 // TestConsentPass_TerminatedConsenter_FindingCreated verifies the consent

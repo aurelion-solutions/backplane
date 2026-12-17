@@ -35,8 +35,11 @@ type SeenCursor struct {
 type Repository interface {
 	// Objects returns the objects of these ids; an id nobody has is left out.
 	Objects(ctx context.Context, db bun.IDB, ids []string) ([]*Object, error)
-	// Found are the objects of the kinds that are not gone.
+	// Found are the objects of the kinds that are there: not gone, and
+	// not only expected.
 	Found(ctx context.Context, db bun.IDB, kinds []string) ([]*Object, error)
+	// Expected are the objects some product expects and that are not let go.
+	Expected(ctx context.Context, db bun.IDB) ([]*Object, error)
 	// SaveObjects writes each object in place of the row it had.
 	SaveObjects(ctx context.Context, db bun.IDB, objects []*Object) error
 	// Touch stamps these objects as changed now, by the database's clock.
@@ -91,6 +94,14 @@ type Repository interface {
 	// image nobody read is left out.
 	ImagePackages(ctx context.Context, db bun.IDB, images []string) (map[string][]*Package, error)
 
+	// Labels returns the labels of these objects, by object then key; an
+	// object with none is left out.
+	Labels(ctx context.Context, db bun.IDB, ids []string) (map[string]map[string]string, error)
+	// SaveLabels writes each label in place of the one its key had.
+	SaveLabels(ctx context.Context, db bun.IDB, labels []*Label) error
+	// DeleteLabels takes these off, by object and key.
+	DeleteLabels(ctx context.Context, db bun.IDB, labels []*Label) error
+
 	Wait(ctx context.Context, db bun.IDB, relations []*Waiting) error
 	// WaitingOn returns the waiting relations with an end among names.
 	WaitingOn(ctx context.Context, db bun.IDB, names []string) ([]*Waiting, error)
@@ -126,7 +137,14 @@ func (BunRepository) Objects(ctx context.Context, db bun.IDB, ids []string) ([]*
 // Found implements Repository.
 func (BunRepository) Found(ctx context.Context, db bun.IDB, kinds []string) ([]*Object, error) {
 	out := []*Object{}
-	err := db.NewSelect().Model(&out).Where("kind IN (?)", bun.List(kinds)).Where("NOT gone").Scan(ctx)
+	err := db.NewSelect().Model(&out).Where("kind IN (?)", bun.List(kinds)).Where("NOT gone").Where("expected_by = ''").Scan(ctx)
+	return out, err
+}
+
+// Expected implements Repository.
+func (BunRepository) Expected(ctx context.Context, db bun.IDB) ([]*Object, error) {
+	out := []*Object{}
+	err := db.NewSelect().Model(&out).Where("expected_by <> ''").Where("NOT gone").Scan(ctx)
 	return out, err
 }
 
@@ -134,6 +152,11 @@ func (BunRepository) Found(ctx context.Context, db bun.IDB, kinds []string) ([]*
 func (BunRepository) SaveObjects(ctx context.Context, db bun.IDB, objects []*Object) error {
 	if len(objects) == 0 {
 		return nil
+	}
+	for _, o := range objects {
+		if o.ExpectedNames == nil {
+			o.ExpectedNames = []string{}
+		}
 	}
 	// changed_at is the database's to write: its default on a new row, Touch after.
 	_, err := db.NewInsert().Model(&objects).ExcludeColumn("changed_at").
@@ -145,6 +168,8 @@ func (BunRepository) SaveObjects(ctx context.Context, db bun.IDB, objects []*Obj
 		Set("given_site = EXCLUDED.given_site").
 		Set("given_by = EXCLUDED.given_by").
 		Set("given_at = EXCLUDED.given_at").
+		Set("expected_by = EXCLUDED.expected_by").
+		Set("expected_names = EXCLUDED.expected_names").
 		Set("gone = EXCLUDED.gone").
 		Set("last_seen_at = EXCLUDED.last_seen_at").
 		Exec(ctx)
@@ -394,6 +419,45 @@ func (r BunRepository) ImagePackages(ctx context.Context, db bun.IDB, images []s
 		out[imageOf[p.ObjectID]] = append(out[imageOf[p.ObjectID]], p)
 	}
 	return out, nil
+}
+
+// Labels implements Repository.
+func (BunRepository) Labels(ctx context.Context, db bun.IDB, ids []string) (map[string]map[string]string, error) {
+	out := map[string]map[string]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows := []*Label{}
+	if err := db.NewSelect().Model(&rows).Where("object_id IN (?)", bun.List(ids)).Scan(ctx); err != nil {
+		return nil, err
+	}
+	for _, l := range rows {
+		if out[l.ObjectID] == nil {
+			out[l.ObjectID] = map[string]string{}
+		}
+		out[l.ObjectID][l.Key] = l.Value
+	}
+	return out, nil
+}
+
+// SaveLabels implements Repository.
+func (BunRepository) SaveLabels(ctx context.Context, db bun.IDB, labels []*Label) error {
+	if len(labels) == 0 {
+		return nil
+	}
+	_, err := db.NewInsert().Model(&labels).
+		On("CONFLICT (object_id, key) DO UPDATE").Set("value = EXCLUDED.value").
+		Exec(ctx)
+	return err
+}
+
+// DeleteLabels implements Repository.
+func (BunRepository) DeleteLabels(ctx context.Context, db bun.IDB, labels []*Label) error {
+	if len(labels) == 0 {
+		return nil
+	}
+	_, err := db.NewDelete().Model(&labels).WherePK().Exec(ctx)
+	return err
 }
 
 // Wait implements Repository.

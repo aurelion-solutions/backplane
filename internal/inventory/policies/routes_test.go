@@ -62,10 +62,10 @@ func (r *memRepo) List(_ context.Context, f ListFilter) ([]*Policy, int, error) 
 	}
 	return out, total, nil
 }
-func (r *memRepo) ListActiveByCartridge(_ context.Context, cartridgeRef string) ([]*Policy, error) {
+func (r *memRepo) ListActive(_ context.Context) ([]*Policy, error) {
 	out := []*Policy{}
 	for _, p := range r.rows {
-		if p.CartridgeRef == cartridgeRef && p.IsActive {
+		if p.IsActive {
 			out = append(out, p)
 		}
 	}
@@ -150,14 +150,14 @@ func mustRow(t *testing.T, repo Repository, cartridge, ruleID, mech string, acti
 
 func TestList_FiltersByCartridge(t *testing.T) {
 	repo := newMemRepo()
-	mustRow(t, repo, "popular", "r1", "generic", true)
-	mustRow(t, repo, "popular", "r2", "sod", true)
+	mustRow(t, repo, "platform", "r1", "generic", true)
+	mustRow(t, repo, "platform", "r2", "sod", true)
 	mustRow(t, repo, "glyph", "r3", "generic", true)
 
 	e := echo.New()
 	RegisterRoutes(e.Group("/v0"), repo)
 
-	req := httptest.NewRequest(http.MethodGet, "/v0/policies?cartridge_ref=popular", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v0/policies?cartridge_ref=platform", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
@@ -172,16 +172,16 @@ func TestList_FiltersByCartridge(t *testing.T) {
 		t.Fatalf("total=%d want 2", resp.Total)
 	}
 	for _, p := range resp.Items {
-		if p.CartridgeRef != "popular" {
-			t.Fatalf("got %s want popular", p.CartridgeRef)
+		if p.CartridgeRef != "platform" {
+			t.Fatalf("got %s want platform", p.CartridgeRef)
 		}
 	}
 }
 
 func TestList_HidesInactiveByDefault(t *testing.T) {
 	repo := newMemRepo()
-	mustRow(t, repo, "popular", "alive", "generic", true)
-	mustRow(t, repo, "popular", "dead", "generic", false)
+	mustRow(t, repo, "platform", "alive", "generic", true)
+	mustRow(t, repo, "platform", "dead", "generic", false)
 
 	e := echo.New()
 	RegisterRoutes(e.Group("/v0"), repo)
@@ -227,7 +227,7 @@ func TestGet_ReturnsNotFound(t *testing.T) {
 
 func TestGet_ReturnsRow(t *testing.T) {
 	repo := newMemRepo()
-	p := mustRow(t, repo, "popular", "r1", "generic", true)
+	p := mustRow(t, repo, "platform", "r1", "generic", true)
 
 	e := echo.New()
 	RegisterRoutes(e.Group("/v0"), repo)
@@ -249,7 +249,7 @@ func TestGet_ReturnsRow(t *testing.T) {
 
 func TestRepository_MarkRemoved_AndResurrect(t *testing.T) {
 	repo := newMemRepo()
-	p := mustRow(t, repo, "popular", "r1", "generic", true)
+	p := mustRow(t, repo, "platform", "r1", "generic", true)
 	ctx := context.Background()
 
 	if err := repo.MarkRemoved(ctx, p.ID, time.Now().UTC()); err != nil {

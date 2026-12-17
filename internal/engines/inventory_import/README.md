@@ -47,6 +47,8 @@ large), 500 on anything else.
 
 1. `inventory_ingest.Process` with `SkipEvent=true` — writes the
    lake + audit row, suppresses the MQ `inventory.ingest.batch_received`.
+   `WriteUnchanged=true` puts every record into the batch, so sending the
+   same file again always reaches the tables, also after a failure.
 2. Look up the normalize action for `dataset_type` against the
    internal whitelist. Unknown values are rejected.
 3. Open one `bun.DB.RunInTx` and dispatch the action with `batch_id`,
@@ -68,8 +70,8 @@ Adding a new dataset = one line in `datasetActions` in
 ## Why this exists
 
 The async path (`/ingest` → MQ → normalize-action) is the right
-answer for connector traffic — decoupled, retryable, observable
-through the pipeline catalog. A synchronous CSV import client has a
+answer for connector traffic — decoupled, and every run of it can be
+seen and started again (`/workflow-runs`). A synchronous CSV import client has a
 different requirement: one request, one response, with a clear
 "rows imported and normalized" answer in the body. This package is
 the explicit synchronous path for that case.

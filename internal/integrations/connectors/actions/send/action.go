@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/registry"
+	"github.com/aurelion-solutions/backplane/internal/core/workflows/registry"
 	"github.com/aurelion-solutions/backplane/internal/integrations/connectors/tasks"
 )
 
@@ -97,7 +97,7 @@ func New(deps Deps) registry.Handler[Args, Result] {
 			task, err := deps.Tasks.Send(ctx.Ctx, tasks.SendRequest{
 				Application:   code,
 				Operation:     args.Operation,
-				CorrelationID: ctx.PipelineRunID.String(),
+				CorrelationID: ctx.RunID.String(),
 			})
 			if err != nil {
 				out.Failed = append(out.Failed, Failed{Application: code, Error: err.Error()})

@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/aurelion-solutions/backplane/internal/core/cartridges"
-	"github.com/aurelion-solutions/backplane/internal/core/orchestrator/registry"
+	"github.com/aurelion-solutions/backplane/internal/core/workflows/registry"
 	"github.com/aurelion-solutions/backplane/internal/engines/owner_assignment"
 	"github.com/aurelion-solutions/backplane/internal/engines/policy_assessment"
 	"github.com/aurelion-solutions/backplane/internal/engines/policy_assessment/actions/assess"
@@ -204,8 +204,8 @@ func (s *stubCartridgeProvider) Materialize(_ cartridges.Ref) (string, error) {
 func (s *stubCartridgeProvider) Policies(ref cartridges.Ref) (map[string]cartridges.Manifest, error) {
 	return s.policies[ref.ID], nil
 }
-func (s *stubCartridgeProvider) Pipelines(_ cartridges.Ref) ([]string, error) { return nil, nil }
-func (s *stubCartridgeProvider) Apps(_ cartridges.Ref) (map[string]cartridges.AppCartridge, error) {
+func (s *stubCartridgeProvider) Workflows(_ cartridges.Ref) ([]string, error) { return nil, nil }
+func (s *stubCartridgeProvider) App(_ cartridges.Ref) (*cartridges.AppCartridge, error) {
 	return nil, nil
 }
 func (s *stubCartridgeProvider) Config(_ cartridges.Ref) (cartridges.ConfigFragment, error) {
@@ -275,12 +275,12 @@ func buildWorkloadPolicyStore(t *testing.T) (*policy_assessment.Store, *policy_a
 	dir := t.TempDir()
 	manifest := writePolicyFiles(t, dir,
 		"workload_owned_by_terminated",
-		"ispm_workload_posture.lifecycle.workload_owned_by_terminated",
+		"workloads.lifecycle.workload_owned_by_terminated",
 		workloadTerminatedRego,
 		[]string{"assessment", "scope:workload", "subject:workload"},
 		&cartridges.StackCheck{Requires: []string{"subject_linkage", "ownership_resolved"}},
 	)
-	return buildStoreAndDispatcher(t, "ispm-workload-posture", []cartridges.Manifest{manifest})
+	return buildStoreAndDispatcher(t, "checks.workloads", []cartridges.Manifest{manifest})
 }
 
 // buildAccountPolicyStore loads a store+dispatcher for a simple account policy.
@@ -289,16 +289,16 @@ func buildAccountPolicyStore(t *testing.T) (*policy_assessment.Store, *policy_as
 	dir := t.TempDir()
 	manifest := writePolicyFiles(t, dir,
 		"terminated_access",
-		"ispm_core.lifecycle.terminated_access",
+		"identity.lifecycle.terminated_access",
 		accountPolicyRego,
 		[]string{"assessment", "scope:account", "resource:Account"},
 		nil,
 	)
-	return buildStoreAndDispatcher(t, "ispm-core", []cartridges.Manifest{manifest})
+	return buildStoreAndDispatcher(t, "checks.identity", []cartridges.Manifest{manifest})
 }
 
 const workloadTerminatedRego = `
-package ispm_workload_posture.lifecycle.workload_owned_by_terminated
+package workloads.lifecycle.workload_owned_by_terminated
 import future.keywords.if
 default decision := null
 decision := result if {
@@ -313,7 +313,7 @@ decision := result if {
 `
 
 const accountPolicyRego = `
-package ispm_core.lifecycle.terminated_access
+package identity.lifecycle.terminated_access
 import future.keywords.if
 default decision := null
 decision := {"risk_level":"high","signals":["terminated_access"],"reasons":[]} if {

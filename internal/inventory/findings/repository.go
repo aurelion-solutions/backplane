@@ -27,16 +27,17 @@ type ListFilter struct {
 	ApplicationID   *uuid.UUID
 	PolicyID        *uuid.UUID
 	AssessmentRunID *uuid.UUID
-	LastSeenRunID   *uuid.UUID
-	Kind            string
-	ExcludeKind     string
-	Status          string
-	Severity        string
-	Source          string
-	CartridgeRef    string
-	Owner           string
-	Limit           int
-	Offset          int
+	// SeenInRunID keeps the findings that run saw, new and known alike.
+	SeenInRunID  *uuid.UUID
+	Kind         string
+	ExcludeKind  string
+	Status       string
+	Severity     string
+	Source       string
+	CartridgeRef string
+	Owner        string
+	Limit        int
+	Offset       int
 }
 
 // Repository is the persistence boundary for Finding rows.
@@ -97,8 +98,8 @@ func (r *BunRepository) List(ctx context.Context, f ListFilter) ([]*Finding, int
 	if f.AssessmentRunID != nil {
 		q = q.Where("assessment_run_id = ?", *f.AssessmentRunID)
 	}
-	if f.LastSeenRunID != nil {
-		q = q.Where("last_seen_run_id = ?", *f.LastSeenRunID)
+	if f.SeenInRunID != nil {
+		q = q.Where("id IN (SELECT finding_id FROM finding_sightings WHERE run_id = ?)", *f.SeenInRunID)
 	}
 	if f.Kind != "" {
 		q = q.Where("kind = ?", f.Kind)
@@ -136,26 +137,37 @@ func (r *BunRepository) List(ctx context.Context, f ListFilter) ([]*Finding, int
 	return out, total, nil
 }
 
-// Insert writes a fresh finding row. Callers must populate every
+// Insert writes a fresh finding row and notes that its run saw it. Callers must populate every
 // non-nullable field; the unique constraint on the evidence tuple
 // raises a duplicate-key error on a re-emission, which the caller can
 // trap and treat as a reuse signal.
 func (r *BunRepository) Insert(ctx context.Context, row *Finding) error {
-	_, err := r.db.NewInsert().Model(row).Exec(ctx)
-	return err
+	return r.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if _, err := tx.NewInsert().Model(row).Exec(ctx); err != nil {
+			return err
+		}
+		_, err := tx.NewRaw("INSERT INTO finding_sightings (run_id, finding_id) VALUES (?, ?)",
+			row.AssessmentRunID, row.ID).Exec(ctx)
+		return err
+	})
 }
 
 // TouchLastSeen advances last_seen_run_id and evaluated_at on the finding
 // whose evidence_hash matches, re-confirming a finding that the idempotent
-// Insert reported as a duplicate. evidence_hash is unique, so at most one
-// row updates.
+// Insert reported as a duplicate, and notes that the run saw it.
+// evidence_hash is unique, so at most one row updates.
 func (r *BunRepository) TouchLastSeen(ctx context.Context, evidenceHash string, runID uuid.UUID, evaluatedAt time.Time) (int, error) {
-	res, err := r.db.NewUpdate().
-		Model((*Finding)(nil)).
-		Set("last_seen_run_id = ?", runID).
-		Set("evaluated_at = ?", evaluatedAt).
-		Where("evidence_hash = ?", evidenceHash).
-		Exec(ctx)
+	res, err := r.db.NewRaw(`
+		WITH seen AS (
+			UPDATE findings SET last_seen_run_id = ?0, evaluated_at = ?1
+			WHERE evidence_hash = ?2
+			RETURNING id
+		), noted AS (
+			INSERT INTO finding_sightings (run_id, finding_id)
+			SELECT ?0, id FROM seen
+			ON CONFLICT DO NOTHING
+		)
+		SELECT id FROM seen`, runID, evaluatedAt, evidenceHash).Exec(ctx)
 	if err != nil {
 		return 0, err
 	}

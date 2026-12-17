@@ -14,7 +14,8 @@ events.
 
 1. **Session lifecycle.** `Create` (mint on successful login), `Resolve`
    (validate a cookie token against the store + live timeouts, advancing
-   the idle clock), `Revoke` (logout / admin), `ListActive`.
+   the idle clock), `ResolveByID` (the same for a product that holds the
+   session's id from its id_token), `Revoke` (logout / admin), `ListActive`.
 2. **Config owner.** First consumer of the tunable-config plane
    (`core/tunables`, ADR-011): registers the `session` section schema
    (idle/absolute timeouts, remember-me + timeout, binding mode) with code
@@ -34,7 +35,8 @@ The cookie carries a 256-bit opaque token; only its SHA-256 hash is
 stored. `Create`'s absolute ceiling is `absolute_timeout`, or
 `remember_me_timeout` when remember-me is requested **and** enabled by
 config. `Resolve` fails closed: unknown / revoked → `ErrInvalidSession`;
-past idle or absolute → `ErrSessionExpired`.
+past idle or absolute → `ErrSessionExpired`. A remember-me session has no
+idle limit.
 
 ## Events
 

@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package estate is the inventory_normalize.estate orchestrator action.
-// A pipeline fires it on a schedule; each time it reads the connector
+// Package estate is the inventory_normalize.estate workflow action.
+// A workflow calls it on a schedule; each time it reads the connector
 // tasks that ended since the reading before, in the order they ended,
 // and lands the reports of every collect and sweep among them in the
 // estate (internal/inventory/estate).

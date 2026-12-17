@@ -257,7 +257,7 @@ func TestOPA_NoMatch(t *testing.T) {
 	}
 }
 
-// privilegedRobustRego mirrors the fixed ispm-core privileged_access:
+// privilegedRobustRego mirrors the fixed checks.identity privileged_access:
 // it matches on account-level privilege but builds its decision object
 // using object.get for the optional Path-2 fields, so an account-level
 // match (no action / privilege_level in the envelope) still produces a

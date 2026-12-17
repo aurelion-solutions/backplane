@@ -20,8 +20,8 @@ import (
 
 // DefaultBasePath is the relative directory used when no override is
 // supplied. The lake lives in the monorepo's local infra directory so
-// it can be shared by every subrepo in the monorepo (kernel, backplane,
-// future runtimes) without polluting any individual project tree.
+// every process of the platform shares it, and no project tree is
+// polluted.
 const DefaultBasePath = "../infra/local/.lake"
 
 // File is a development-only data-lake backend. Batches are written

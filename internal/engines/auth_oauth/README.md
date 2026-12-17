@@ -35,7 +35,17 @@ set := svc.JWKS() // public keys for verifiers / the jwks endpoint
   then mint an access token (`sub` = the human's directory-user id) and,
   when the granted scope includes `openid`, a signed OIDC **`id_token`**
   (`iss`, `sub`, `aud` = client, `exp`, `iat`, `auth_time`, `nonce`,
-  `preferred_username`).
+  `preferred_username`, `email` and `name` with their scopes, and `role`
+  for a client that declares roles, and `sid`, the SSO session).
+- **AuthenticateClient**, **SignedIn** — a product holding a `sid` asks,
+  by its own secret, who the person is now; `ErrAccessDenied` once they
+  may no longer be let in.
+
+A client that declares roles lets in only people given one of them:
+`Authorize` fails with `ErrAccessDenied`, and so does one for a suspended
+person. `ExchangeCode` asks again, since either may have changed. Who a
+person is comes through the `PeopleStore` port, wired to
+[`inventory/directory_users`](../../inventory/directory_users/).
 - **Validate** — verify signature against the public key set, check
   expiry, check issuer. Returns the claims.
 
@@ -82,11 +92,12 @@ bun**. `Client` / `StoredCode` are the engine's own minimal views.
 
 ## Signing key
 
-`NewSigner(pemKey, kid)` takes an RSA private key in PEM (PKCS#1 or
+`NewSigner(pemKey)` takes an RSA private key in PEM (PKCS#1 or
 PKCS#8). An **empty** `pemKey` generates an ephemeral 2048-bit key at
 boot — fine for local dev, but tokens stop validating after a restart.
 Real deployments supply a stable key via the secret manager
-(`config.OAuth.SigningKeyPEM`). Key rotation and a persistent key store
+(`config.OAuth.SigningKeyPEM`). The `kid` is the key's thumbprint
+(RFC 7638), so a changed key is fetched anew by whoever checks tokens. Key rotation and a persistent key store
 are later cuts.
 
 ## Where it runs
@@ -102,7 +113,7 @@ before calling `Authorize` — the engine never touches cookies.
 
 - Token *validation middleware* on `/api/v0` (every service verifying
   inbound tokens) — a later platform cut.
-- A `/userinfo` endpoint, profile/email claims beyond `preferred_username`,
+- A `/userinfo` endpoint,
   and a real consent screen (the keystone auto-consents first-party
   clients) — later cuts.
 - Policy decisions ("can this subject do this action") — that is the

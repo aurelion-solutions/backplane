@@ -38,7 +38,11 @@ type OAuthClient struct {
 	GrantTypes   []string  `bun:"grant_types,type:jsonb,nullzero"`
 	Scopes       []string  `bun:"scopes,type:jsonb,nullzero"`
 	RedirectURIs []string  `bun:"redirect_uris,type:jsonb,nullzero"`
-	// CartridgeRef is the bundle that declares this client (config-as-code),
+	// Roles are what a person may be in this product. A client that
+	// declares any lets in only people given one of them
+	// (inventory/directory_users).
+	Roles []string `bun:"roles,type:jsonb,nullzero"`
+	// CartridgeRef is the cartridge that declares this client (config-as-code),
 	// or empty for a seed / manually-created client. IsActive is FALSE once
 	// a cartridge-managed client is removed from git — RemovedAt records
 	// when. The sync loop owns these for cartridge clients; seeds stay

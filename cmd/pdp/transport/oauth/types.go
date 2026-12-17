@@ -6,6 +6,7 @@ package oauth
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 )
@@ -14,18 +15,35 @@ import (
 // Deps.CookieName is empty. It mirrors the login transport's default.
 const DefaultCookieName = "aurelion_session"
 
+// ErrNoSession — the session is over: expired, revoked, or never was.
+var ErrNoSession = errors.New("oauth: no session")
+
 // SessionResolver resolves the human's SSO-session cookie into the subject
 // the authorization code will be minted for. The login ceremony's
 // auth_session.Service is wired behind it; an unresolvable token (absent,
 // expired, revoked) returns an error so /authorize redirects to login.
 type SessionResolver interface {
 	Resolve(ctx context.Context, tenantID uuid.UUID, token string) (*Subject, error)
+	// ResolveByID is the same for a product that holds the session's id.
+	ResolveByID(ctx context.Context, tenantID, id uuid.UUID) (*Subject, error)
+	// End signs the person out of the platform; a session that is over
+	// already is no error.
+	End(ctx context.Context, tenantID, id uuid.UUID) error
 }
 
 // Subject is the minimal identity the authorize endpoint needs.
 type Subject struct {
-	ID       uuid.UUID
-	Username string
+	ID        uuid.UUID
+	SessionID uuid.UUID
+}
+
+// signInBody is who a person signed in to a product is now.
+type signInBody struct {
+	Sub      string `json:"sub"`
+	Username string `json:"preferred_username"`
+	Email    string `json:"email,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Role     string `json:"role,omitempty"`
 }
 
 // errorBody is the RFC 6749 §5.2 token error response.

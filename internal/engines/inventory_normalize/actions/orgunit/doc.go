@@ -2,10 +2,10 @@
 //
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package orgunit is the inventory_normalize.orgunit orchestrator
-// action. On every inventory.ingest.batch_received event for
-// dataset_type=orgunit the matcher fires a one-step pipeline whose
-// single step is this action.
+// Package orgunit is the inventory_normalize.orgunit workflow
+// action. Every inventory.ingest.batch_received event for
+// dataset_type=orgunit starts a one-step workflow whose single
+// step is this action.
 //
 // One lake record carries one subtree (root-first). The action walks
 // the tree top-down and upserts every node into org_units by

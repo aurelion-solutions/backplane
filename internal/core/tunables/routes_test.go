@@ -17,7 +17,7 @@ import (
 
 func TestRoutes_GetConfig(t *testing.T) {
 	src := &fakeSource{frags: map[string]cartridges.ConfigFragment{
-		"popular": {"session": {"idle_timeout": "45m"}},
+		"platform": {"session": {"idle_timeout": "45m"}},
 	}}
 	svc, err := NewService(testRegistry(t), src, nil)
 	if err != nil {
@@ -47,8 +47,8 @@ func TestRoutes_GetConfig(t *testing.T) {
 	if got.Value != "45m0s" {
 		t.Fatalf("idle_timeout value = %v, want \"45m0s\" (duration as string)", got.Value)
 	}
-	if got.Source != "cartridge:popular" {
-		t.Fatalf("idle_timeout source = %q, want cartridge:popular", got.Source)
+	if got.Source != "cartridge:platform" {
+		t.Fatalf("idle_timeout source = %q, want cartridge:platform", got.Source)
 	}
 	// a defaulted key still carries default provenance
 	if src := body.Sections["session"]["binding"].Source; src != SourceDefault {

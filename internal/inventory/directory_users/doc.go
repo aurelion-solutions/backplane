@@ -11,15 +11,18 @@
 // (per brainstorm L3 — auth survives even if the Glyph product is
 // deleted), not in the product's database.
 //
-// A directory user carries authentication state (today: a password
-// hash; later: MFA enrolments, passkeys, lockout). It deliberately
+// A directory user also has a role in each product they may use: the
+// product is an OAuth client, the role one of those the client declares.
+//
+// It deliberately
 // holds **no** principal FK: the link to a business identity is produced
 // by reconciliation — the directory is projected into an
 // Account(application = Glyph) → Principal, the same way every other
 // connected system's accounts are. The directory is observed into the
 // inventory, never the other way around.
 //
-// State only: model + repository, no business logic. Password
-// verification lives in the engines/auth_password engine, which reads
-// this slice through a narrow port.
+// Service is the only writer of people and their roles and the only
+// emitter of their events. Password verification lives in the
+// engines/auth_password engine, which reads this slice through a narrow
+// port.
 package directory_users

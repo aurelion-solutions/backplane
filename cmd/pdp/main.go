@@ -28,7 +28,8 @@
 //     /logout, /session, /mfa/*, /account/*; the browser session is
 //     a cookie.
 //   - OAuth 2.1 / OIDC: /authorize, /token (client_credentials,
-//     authorization_code with PKCE), /introspect, /jwks.json and the
+//     authorization_code with PKCE), /introspect, /sign-ins (a product
+//     asking who is signed in to it, and signing them out), /jwks.json and the
 //     discovery documents.
 //
 // Keys come from the settings: oauth.signing_key_pem signs tokens,
@@ -59,6 +60,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aurelion-solutions/backplane/cmd/internal/wiring"
 	"github.com/aurelion-solutions/backplane/cmd/pdp/transport/authzen"
 	logintransport "github.com/aurelion-solutions/backplane/cmd/pdp/transport/login"
 	mfatransport "github.com/aurelion-solutions/backplane/cmd/pdp/transport/mfa"
@@ -256,7 +258,7 @@ func run(log *slog.Logger) error {
 	passwordAdapter := userStoreAdapter{db: db, repo: directory_users.NewRepository()}
 	passwordSvc := auth_password.NewService(passwordAdapter, passwordAdapter, passwordAdapter)
 	sessionSvc := auth_session.NewService(auth_session.Deps{
-		Store:  sessionStoreAdapter{db: db, repo: sessions.NewRepository()},
+		Store:  sessionStoreAdapter{db: db, repo: sessions.NewRepository(), users: directory_users.NewRepository()},
 		Sink:   eventsSink,
 		Config: func() auth_session.Config { return auth_session.Load(tunablesSvc) },
 	})
@@ -285,37 +287,11 @@ func run(log *slog.Logger) error {
 	// "dev-file" writes sign-in links to the outbox file; flip to an "smtp"
 	// / hosted-provider profile via the "mail" secret or AURELION_MAIL_PROVIDER.
 	// The sender name is the profile's — the deploying operator's identity.
-	mailProfile, err := settings.Mail.Active()
+	mailSender, mailFrom, err := wiring.Mail(settings.Mail)
 	if err != nil {
-		return fmt.Errorf("mail: %w", err)
+		return err
 	}
-	mailFrom := mail.Address{Name: mailProfile.FromName, Email: mailProfile.FromEmail}
-
-	mailFactory := mail.NewFactory()
-	mail.RegisterFile(mailFactory)
-	mail.RegisterSMTP(mailFactory)
-	mail.RegisterResend(mailFactory)
-	mail.RegisterPostmark(mailFactory)
-	mail.RegisterSES(mailFactory)
-	mail.RegisterSendGrid(mailFactory)
-	mail.RegisterMailgun(mailFactory)
-	mailSender, err := mailFactory.Get(mailProfile.Backend, mail.Config{
-		From:      mailFrom,
-		OutboxDir: mailProfile.OutboxDir,
-		SMTP: mail.SMTPConfig{
-			Host:     mailProfile.SMTP.Host,
-			Port:     mailProfile.SMTP.Port,
-			Username: mailProfile.SMTP.Username,
-			Password: mailProfile.SMTP.Password,
-		},
-		APIKey: mailProfile.APIKey,
-	})
-	if err != nil {
-		return fmt.Errorf("mail backend: %w", err)
-	}
-	log.Info("mail backend selected",
-		slog.String("profile", settings.Mail.Provider),
-		slog.String("backend", mailProfile.Backend))
+	log.Info("mail backend selected", slog.String("profile", settings.Mail.Provider))
 
 	// Passwordless email login (magic link) — the alternate first factor and
 	// how an `invited` user (e.g. a Keycloak import without a credential)
@@ -365,7 +341,7 @@ func run(log *slog.Logger) error {
 		MagicLink:     magicLinkSvc,
 		Passkey:       passkeySvc,
 		DefaultTenant: devTenant,
-		Recorder:      signInRecorderAdapter{db: db, repo: sign_in_attempts.NewRepository()},
+		Recorder:      signInRecorderAdapter{db: db, repo: sign_in_attempts.NewRepository(), users: directory_users.NewRepository()},
 		Secure:        !settings.App.Debug,
 	})
 	mfatransport.RegisterRoutes(e.Group(""), mfatransport.Deps{
@@ -385,7 +361,7 @@ func run(log *slog.Logger) error {
 	// authorization_code (PKCE, OIDC id_token) keystone. The engine reads
 	// clients and persists authorization codes through narrow inventory
 	// ports; /authorize resolves the SSO session above.
-	signer, err := auth_oauth.NewSigner(settings.OAuth.SigningKeyPEM, settings.OAuth.SigningKeyID)
+	signer, err := auth_oauth.NewSigner(settings.OAuth.SigningKeyPEM)
 	if err != nil {
 		return fmt.Errorf("oauth signer: %w", err)
 	}
@@ -395,6 +371,7 @@ func run(log *slog.Logger) error {
 	oauthSvc := auth_oauth.NewService(
 		clientStoreAdapter{db: db, repo: oauth_clients.NewRepository()},
 		authorizationCodeStoreAdapter{db: db, repo: authorization_codes.NewRepository()},
+		peopleAdapter{db: db, repo: directory_users.NewRepository()},
 		signer,
 		settings.OAuth.Issuer,
 		time.Duration(settings.OAuth.AccessTokenTTLSecs)*time.Second,
@@ -526,6 +503,30 @@ func (a clientStoreAdapter) Lookup(ctx context.Context, tenantID uuid.UUID, clie
 		GrantTypes:   row.GrantTypes,
 		Scopes:       row.Scopes,
 		RedirectURIs: row.RedirectURIs,
+		Roles:        row.Roles,
+	}, nil
+}
+
+// peopleAdapter bridges inventory/directory_users to the
+// auth_oauth.PeopleStore port.
+type peopleAdapter struct {
+	db   *bun.DB
+	repo directory_users.Repository
+}
+
+func (a peopleAdapter) Person(ctx context.Context, tenantID, subjectID uuid.UUID, clientID string) (*auth_oauth.Person, error) {
+	u, err := a.repo.GetByID(ctx, a.db, tenantID, subjectID)
+	if errors.Is(err, directory_users.ErrNotFound) {
+		return nil, auth_oauth.ErrAccessDenied
+	}
+	if err != nil {
+		return nil, err
+	}
+	if u.Status == directory_users.StatusSuspended {
+		return nil, auth_oauth.ErrAccessDenied
+	}
+	return &auth_oauth.Person{
+		Username: u.Username, Email: u.Email, DisplayName: u.DisplayName, Role: u.Roles[clientID],
 	}, nil
 }
 
@@ -545,7 +546,7 @@ func (a authorizationCodeStoreAdapter) Save(ctx context.Context, code *auth_oaut
 		ClientID:            code.ClientID,
 		RedirectURI:         code.RedirectURI,
 		SubjectID:           code.SubjectID,
-		SubjectUsername:     code.SubjectUsername,
+		SessionID:           code.SessionID,
 		Scope:               code.Scope,
 		CodeChallenge:       code.CodeChallenge,
 		CodeChallengeMethod: code.CodeChallengeMethod,
@@ -565,7 +566,7 @@ func (a authorizationCodeStoreAdapter) Consume(ctx context.Context, tenantID uui
 		ClientID:            row.ClientID,
 		RedirectURI:         row.RedirectURI,
 		SubjectID:           row.SubjectID,
-		SubjectUsername:     row.SubjectUsername,
+		SessionID:           row.SessionID,
 		Scope:               row.Scope,
 		CodeChallenge:       row.CodeChallenge,
 		CodeChallengeMethod: row.CodeChallengeMethod,
@@ -583,11 +584,25 @@ type oauthSessionAdapter struct {
 }
 
 func (a oauthSessionAdapter) Resolve(ctx context.Context, tenantID uuid.UUID, token string) (*oauthtransport.Subject, error) {
-	sess, err := a.svc.Resolve(ctx, tenantID, token)
+	return oauthSubject(a.svc.Resolve(ctx, tenantID, token))
+}
+
+func (a oauthSessionAdapter) ResolveByID(ctx context.Context, tenantID, id uuid.UUID) (*oauthtransport.Subject, error) {
+	return oauthSubject(a.svc.ResolveByID(ctx, tenantID, id))
+}
+
+func (a oauthSessionAdapter) End(ctx context.Context, tenantID, id uuid.UUID) error {
+	return a.svc.RevokeByID(ctx, tenantID, id)
+}
+
+func oauthSubject(sess *auth_session.Session, err error) (*oauthtransport.Subject, error) {
+	if errors.Is(err, auth_session.ErrInvalidSession) || errors.Is(err, auth_session.ErrSessionExpired) {
+		return nil, oauthtransport.ErrNoSession
+	}
 	if err != nil {
 		return nil, err
 	}
-	return &oauthtransport.Subject{ID: sess.SubjectID, Username: sess.Username}, nil
+	return &oauthtransport.Subject{ID: sess.SubjectID, SessionID: sess.ID}, nil
 }
 
 // userStoreAdapter bridges inventory/directory_users to the
@@ -599,7 +614,7 @@ type userStoreAdapter struct {
 }
 
 func (a userStoreAdapter) Lookup(ctx context.Context, tenantID uuid.UUID, username string) (*auth_password.User, error) {
-	row, err := a.repo.GetByUsername(ctx, a.db, tenantID, username)
+	row, err := a.repo.GetByLogin(ctx, a.db, tenantID, username)
 	if err != nil {
 		if errors.Is(err, directory_users.ErrNotFound) {
 			return nil, nil
@@ -631,13 +646,23 @@ func (a userStoreAdapter) SetCredential(ctx context.Context, userID uuid.UUID, n
 
 // sessionStoreAdapter bridges inventory/sessions to the
 // auth_session.SessionStore port, mapping the bun row to the
-// engine's decoupled view. A not-found lookup maps to (nil, nil).
+// engine's decoupled view. A not-found lookup maps to (nil, nil). Create
+// refuses a suspended person: every way of signing in ends in a session,
+// so this one place keeps them out.
 type sessionStoreAdapter struct {
-	db   *bun.DB
-	repo sessions.Repository
+	db    *bun.DB
+	repo  sessions.Repository
+	users directory_users.Repository
 }
 
 func (a sessionStoreAdapter) Create(ctx context.Context, s *auth_session.Session) error {
+	u, err := a.users.GetByID(ctx, a.db, s.TenantID, s.SubjectID)
+	if errors.Is(err, directory_users.ErrNotFound) || (err == nil && u.Status == directory_users.StatusSuspended) {
+		return auth_session.ErrSubjectRefused
+	}
+	if err != nil {
+		return err
+	}
 	row := &sessions.Session{
 		ID:         s.ID,
 		TenantID:   s.TenantID,
@@ -729,13 +754,20 @@ func (a sessionStoreAdapter) ListActiveBySubject(ctx context.Context, tenantID, 
 }
 
 // signInRecorderAdapter bridges the login ceremony's SignInRecorder port
-// to the inventory/sign_in_attempts repository.
+// to the inventory/sign_in_attempts repository, and tells the directory
+// when a person signed in.
 type signInRecorderAdapter struct {
-	db   *bun.DB
-	repo sign_in_attempts.Repository
+	db    *bun.DB
+	repo  sign_in_attempts.Repository
+	users directory_users.Repository
 }
 
 func (a signInRecorderAdapter) Record(ctx context.Context, in logintransport.SignInRecord) error {
+	if in.SubjectID != uuid.Nil {
+		if err := a.users.SignedIn(ctx, a.db, in.SubjectID, time.Now().UTC()); err != nil {
+			return err
+		}
+	}
 	return a.repo.Record(ctx, a.db, &sign_in_attempts.SignInAttempt{
 		TenantID:  in.TenantID,
 		Username:  in.Username,

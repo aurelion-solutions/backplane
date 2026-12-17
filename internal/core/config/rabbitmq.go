@@ -29,10 +29,10 @@ type RabbitMQ struct {
 	ConnectorHeartbeatsExchange string `json:"connector_heartbeats_exchange"`
 	ConnectorHeartbeatsQueue    string `json:"connector_heartbeats_queue"`
 	ConnectorPackagesExchange   string `json:"connector_packages_exchange"`
-	MatcherQueue                string `json:"matcher_queue"`
+	WorkflowsQueue              string `json:"workflows_queue"`
 }
 
-// DefaultRabbitMQ returns local-dev defaults aligned with kernel.
+// DefaultRabbitMQ returns local-dev defaults.
 func DefaultRabbitMQ() RabbitMQ {
 	return RabbitMQ{
 		Host:                        "localhost",
@@ -47,7 +47,7 @@ func DefaultRabbitMQ() RabbitMQ {
 		ConnectorHeartbeatsExchange: "au.connectors.heartbeats",
 		ConnectorHeartbeatsQueue:    "au.connectors.backplane.heartbeats",
 		ConnectorPackagesExchange:   "au.connectors.packages",
-		MatcherQueue:                "au.orchestrator.matcher",
+		WorkflowsQueue:              "au.workflows",
 	}
 }
 

@@ -33,6 +33,7 @@ transitions:
   - { from: pending,   to: active }
 `
 	validDescriptor = `
+username: userPrincipalName
 fields:
   userPrincipalName:
     template: "{{ .Principal.Firstname }}@{{ .Application.Domain }}"
@@ -50,7 +51,7 @@ fields:
 // "missing file" paths).
 func writeApp(t *testing.T, root, id, manifest, account, descriptor string) {
 	t.Helper()
-	dir := filepath.Join(root, "apps", id)
+	dir := filepath.Join(root, "shared", "apps", id)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("mkdir %q: %v", dir, err)
 	}
@@ -67,23 +68,14 @@ func writeApp(t *testing.T, root, id, manifest, account, descriptor string) {
 	write(appDescriptorFile, descriptor)
 }
 
-func TestFilesystemProvider_Apps_Happy(t *testing.T) {
+func TestFilesystemProvider_App_Happy(t *testing.T) {
 	root := t.TempDir()
-	bundle := filepath.Join(root, "popular")
-	writeApp(t, bundle, "microsoft_ad", validManifest, validAccount, validDescriptor)
+	writeApp(t, root, "microsoft_ad", validManifest, validAccount, validDescriptor)
 
 	p := NewFilesystemProvider(root)
-	apps, err := p.Apps(Ref{ID: "popular"})
-	if err != nil {
-		t.Fatalf("Apps: %v", err)
-	}
-	if len(apps) != 1 {
-		t.Fatalf("Apps count = %d, want 1", len(apps))
-	}
-
-	app, ok := apps["microsoft_ad"]
-	if !ok {
-		t.Fatalf("missing app microsoft_ad in %v", apps)
+	app, err := p.App(Ref{ID: "apps.microsoft_ad"})
+	if err != nil || app == nil {
+		t.Fatalf("App = %v, %v", app, err)
 	}
 	if app.Manifest.Connector != "ad" {
 		t.Fatalf("connector = %q, want ad", app.Manifest.Connector)
@@ -116,34 +108,28 @@ func TestFilesystemProvider_Apps_Happy(t *testing.T) {
 	}
 }
 
-func TestFilesystemProvider_Apps_NoDir(t *testing.T) {
+// An application may be there only for people to sign in to.
+func TestAppIsNilWhenNothingSaysHowAccountsAreMade(t *testing.T) {
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "popular"), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	p := NewFilesystemProvider(root)
-	apps, err := p.Apps(Ref{ID: "popular"})
-	if err != nil {
-		t.Fatalf("Apps: %v", err)
-	}
-	if len(apps) != 0 {
-		t.Fatalf("Apps without apps/ dir should be empty, got %v", apps)
+	writeClient(t, filepath.Join(root, "clients", "acme", "apps", "wiki"), "client.yaml", "client_id: wiki\n")
+	app, err := NewFilesystemProvider(root).App(Ref{ID: "acme.apps.wiki"})
+	if app != nil || err != nil {
+		t.Fatalf("App = %+v, %v; want neither", app, err)
 	}
 }
 
-func TestFilesystemProvider_Apps_DirNameMismatch(t *testing.T) {
+func TestFilesystemProvider_App_DirNameMismatch(t *testing.T) {
 	root := t.TempDir()
-	bundle := filepath.Join(root, "popular")
-	writeApp(t, bundle, "wrong_dir", validManifest, validAccount, validDescriptor)
+	writeApp(t, root, "wrong_dir", validManifest, validAccount, validDescriptor)
 
 	p := NewFilesystemProvider(root)
-	_, err := p.Apps(Ref{ID: "popular"})
+	_, err := p.App(Ref{ID: "apps.wrong_dir"})
 	if !errors.Is(err, ErrInvalidApp) {
 		t.Fatalf("want ErrInvalidApp, got %v", err)
 	}
 }
 
-func TestFilesystemProvider_Apps_InvalidCases(t *testing.T) {
+func TestFilesystemProvider_App_InvalidCases(t *testing.T) {
 	cases := []struct {
 		name       string
 		manifest   string
@@ -182,7 +168,9 @@ transitions:
 			manifest: validManifest,
 			account:  validAccount,
 			descriptor: `
+username: login
 fields:
+  login: { template: "x" }
   bad:
     transforms: [lower]
 `,
@@ -192,7 +180,9 @@ fields:
 			manifest: validManifest,
 			account:  validAccount,
 			descriptor: `
+username: login
 fields:
+  login: { template: "x" }
   bad:
     template: "x"
     by_state:
@@ -200,11 +190,19 @@ fields:
 `,
 		},
 		{
+			name:       "no field is the account's name",
+			manifest:   validManifest,
+			account:    validAccount,
+			descriptor: "fields:\n  login: { template: \"x\" }\n",
+		},
+		{
 			name:     "by_state references unknown state",
 			manifest: validManifest,
 			account:  validAccount,
 			descriptor: `
+username: login
 fields:
+  login: { template: "x" }
   bad:
     by_state:
       nonsense: 1
@@ -220,11 +218,10 @@ fields:
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			bundle := filepath.Join(root, "popular")
-			writeApp(t, bundle, "microsoft_ad", tc.manifest, tc.account, tc.descriptor)
+			writeApp(t, root, "microsoft_ad", tc.manifest, tc.account, tc.descriptor)
 
 			p := NewFilesystemProvider(root)
-			_, err := p.Apps(Ref{ID: "popular"})
+			_, err := p.App(Ref{ID: "apps.microsoft_ad"})
 			if !errors.Is(err, ErrInvalidApp) {
 				t.Fatalf("want ErrInvalidApp, got %v", err)
 			}
@@ -232,34 +229,14 @@ fields:
 	}
 }
 
-func TestFilesystemProvider_Apps_MissingFile(t *testing.T) {
+func TestFilesystemProvider_App_MissingFile(t *testing.T) {
 	root := t.TempDir()
-	bundle := filepath.Join(root, "popular")
 	// account.yaml deliberately omitted
-	writeApp(t, bundle, "microsoft_ad", validManifest, "", validDescriptor)
+	writeApp(t, root, "microsoft_ad", validManifest, "", validDescriptor)
 
 	p := NewFilesystemProvider(root)
-	_, err := p.Apps(Ref{ID: "popular"})
+	_, err := p.App(Ref{ID: "apps.microsoft_ad"})
 	if !errors.Is(err, ErrInvalidApp) {
 		t.Fatalf("want ErrInvalidApp, got %v", err)
-	}
-}
-
-func TestFilesystemProvider_Apps_SkipsHidden(t *testing.T) {
-	root := t.TempDir()
-	bundle := filepath.Join(root, "popular")
-	writeApp(t, bundle, "microsoft_ad", validManifest, validAccount, validDescriptor)
-
-	if err := os.MkdirAll(filepath.Join(bundle, "apps", ".hidden"), 0o755); err != nil {
-		t.Fatalf("mkdir hidden: %v", err)
-	}
-
-	p := NewFilesystemProvider(root)
-	apps, err := p.Apps(Ref{ID: "popular"})
-	if err != nil {
-		t.Fatalf("Apps: %v", err)
-	}
-	if len(apps) != 1 {
-		t.Fatalf("hidden dir should be skipped, got %v", apps)
 	}
 }

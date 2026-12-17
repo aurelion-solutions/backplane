@@ -55,6 +55,14 @@ func Load(sm secretmanagers.Manager) (*Settings, error) {
 	if err != nil {
 		return nil, err
 	}
+	itsmCfg, err := loadITSM(sm)
+	if err != nil {
+		return nil, err
+	}
+	workflowsCfg, err := loadWorkflows(sm)
+	if err != nil {
+		return nil, err
+	}
 	return &Settings{
 		Postgres:   pg,
 		RabbitMQ:   rmq,
@@ -65,6 +73,8 @@ func Load(sm secretmanagers.Manager) (*Settings, error) {
 		MFA:        mfaCfg,
 		Mail:       mailCfg,
 		Connectors: connCfg,
+		ITSM:       itsmCfg,
+		Workflows:  workflowsCfg,
 	}, nil
 }
 

@@ -17,12 +17,12 @@ func TestParseInheritanceRule_Happy(t *testing.T) {
 			map[string]any{"application_slug": "github", "capability_slug": "developer"},
 		},
 	}
-	rule, err := ParseInheritanceRule("popular.eng_dept", body)
+	rule, err := ParseInheritanceRule("acme.eng_dept", body)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if rule.RuleID != "popular.eng_dept" {
-		t.Errorf("rule_id = %q, want popular.eng_dept", rule.RuleID)
+	if rule.RuleID != "acme.eng_dept" {
+		t.Errorf("rule_id = %q, want acme.eng_dept", rule.RuleID)
 	}
 	if rule.SourceOrgUnitDN != "corp/europe/engineering" {
 		t.Errorf("dn = %q", rule.SourceOrgUnitDN)

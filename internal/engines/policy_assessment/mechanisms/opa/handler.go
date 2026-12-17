@@ -76,7 +76,7 @@ func (h *Handler) Prepare(ctx context.Context, entry policy_assessment.Entry) er
 	if module.Package == nil || module.Package.Path == nil {
 		return fmt.Errorf("opa: %s has no package declaration", policyPath)
 	}
-	pkgPath := module.Package.Path.String() // e.g. "data.ispm_core_identity_posture.access_risk.orphaned_access"
+	pkgPath := module.Package.Path.String() // e.g. "data.identity.access_risk.orphaned_access"
 
 	pq, err := rego.New(
 		rego.Query(pkgPath),
@@ -158,7 +158,7 @@ func (h *Handler) Evaluate(ctx context.Context, req policy_assessment.Request) (
 // --- Facts → Rego input ---------------------------------------------
 
 // factsToInput marshals Facts through JSON so the Rego rule sees the
-// same snake_case shape that the kernel RULE_CONTRACT documents:
+// snake_case shape of the rule contract:
 // input.principal, input.target, input.action, input.context, …
 func factsToInput(f policy_assessment.Facts) (any, error) {
 	raw, err := json.Marshal(f)
@@ -183,7 +183,7 @@ func mapDecision(m map[string]any) (*policy_assessment.Decision, error) {
 		d.RiskLevel = v
 	}
 	if raw, ok := m["signals"].([]any); ok {
-		// Rule-level signals are polymorphic ([]any) per the kernel
+		// Rule-level signals are polymorphic ([]any) per the rule
 		// contract — keep the values verbatim, no struct flattening.
 		d.Signals = append(d.Signals, raw...)
 	}

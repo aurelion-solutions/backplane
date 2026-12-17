@@ -1,8 +1,8 @@
 # inventory_normalize
 
-Not a standalone engine. This is a **package of orchestrator actions
-for the worker** — no dispatcher of its own, no runtime. The worker
-already executes pipeline steps from its action registry by
+Not a standalone engine. This is a **package of workflow actions for
+the worker** — no dispatcher of its own, no runtime. The worker carries
+out the steps of workflows from its action registry by
 `(engine, action)` — we just register normalize actions there.
 
 ## Lifecycle
@@ -11,46 +11,44 @@ already executes pipeline steps from its action registry by
 inventory.ingest.batch_received (event on au.events)
         │
         ▼
-matcher (external component in backplane's composition root)
+backplane (core/workflows)
         │
-        ├─ walks the pipeline catalog for MQ triggers with
-        │     routing_key = inventory.ingest.batch_received and a
-        │     match predicate that satisfies the payload
+        ├─ finds the workflows with an mq trigger whose
+        │     routing_key = inventory.ingest.batch_received and whose
+        │     match the payload holds
         │     (e.g. match: {dataset_type: account})
-        ├─ extracts args_from_payload (batch_id, source, lake_ref)
+        ├─ takes the args from the payload by args_from_payload
+        │     (batch_id, source, lake_ref)
+        ├─ starts a run of one step
         │
         ▼
-orchestrator.Service.CreateRun (one-step PipelineRun)
-        │
-        ▼
-worker slot claims it, executes the action
+worker takes the step, runs the action
         │
         ├─ action reads the right records from the lake
         │     (storage.ReadBatch(lake_ref))
         ├─ applies its logic (resolve / project / upsert)
         ├─ writes its Postgres tables via ctx.Tx
-        └─ returns Result; runner commits Tx
+        └─ returns Result, kept in the same Tx
 ```
 
 Triggers:
 
-- `inventory.ingest.batch_received` event (the main path — via the
-  matcher)
-- manual replay by creating a PipelineRun with the same step (after
-  changing rules)
+- `inventory.ingest.batch_received` event (the main path)
+- by hand, after the rules change:
+  `POST /api/v0/workflow-runs/{id}/again` starts a run with what that one
+  was given
 
 ## Action registration
 
-In backplane's composition root:
+In `cmd/worker` (and in `cmd/backplane`, for `inventory_import`):
 
 ```go
-worker.RegisterAction("inventory.normalize.account",             actions.NewAccount(deps))
-worker.RegisterAction("inventory.normalize.employee",            actions.NewEmployee(deps))
-worker.RegisterAction("inventory.normalize.access_grant_record", actions.NewAccessGrantRecord(deps))
+normalize_account.Register(reg, normalize_account.Deps{…})
+normalize_employee.Register(reg, normalize_employee.Deps{…})
+normalize_access_grant.Register(reg, normalize_access_grant.Deps{…})
 ```
 
-An action is a plain Go handler implementing the worker's Action
-interface. No `inventory_normalize` infrastructure of its own.
+An action is a plain Go handler, `registry.Handler[Args, Result]`. No `inventory_normalize` infrastructure of its own.
 
 ## Current actions
 
@@ -80,6 +78,6 @@ README.
 - write to the lake (read-only)
 - attach account → principal — that is a separate engine run AFTER
   normalize
-- start other pipelines / actions
+- start other workflows / actions
 - validate the payload — that is each action's concern
 - aggregate grants / counts — that is analytics

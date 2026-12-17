@@ -20,8 +20,7 @@ import (
 )
 
 // Authorize validates an authorization request from a human who already
-// holds an SSO session (the transport resolved SubjectID / SubjectUsername
-// before calling), mints a single-use code bound to the client, the exact
+// holds an SSO session (the transport resolved SubjectID before calling), mints a single-use code bound to the client, the exact
 // redirect_uri, the PKCE challenge, the granted scope, and the OIDC nonce,
 // persists its hash, and returns what the transport needs to redirect the
 // browser back to the client.
@@ -56,6 +55,10 @@ func (s *Service) Authorize(ctx context.Context, req AuthorizeRequest) (*Authori
 		return nil, err
 	}
 
+	if _, err := s.admit(ctx, req.TenantID, req.SubjectID, c); err != nil {
+		return nil, err
+	}
+
 	rawCode, err := randomToken()
 	if err != nil {
 		return nil, err
@@ -67,7 +70,7 @@ func (s *Service) Authorize(ctx context.Context, req AuthorizeRequest) (*Authori
 		ClientID:            c.ClientID,
 		RedirectURI:         req.RedirectURI,
 		SubjectID:           req.SubjectID,
-		SubjectUsername:     req.SubjectUsername,
+		SessionID:           req.SessionID,
 		Scope:               scope,
 		CodeChallenge:       req.CodeChallenge,
 		CodeChallengeMethod: req.CodeChallengeMethod,
@@ -114,6 +117,13 @@ func (s *Service) ExchangeCode(ctx context.Context, req CodeExchangeRequest) (*T
 		return nil, ErrInvalidGrant
 	}
 
+	// Again here: the person may have been suspended, or lost their role,
+	// since the code was minted.
+	person, err := s.admit(ctx, stored.TenantID, stored.SubjectID, c)
+	if err != nil {
+		return nil, ErrInvalidGrant
+	}
+
 	access, err := s.mintAccessToken(now, stored.SubjectID.String(), c.ClientID, stored.Scope, stored.TenantID)
 	if err != nil {
 		return nil, err
@@ -125,13 +135,44 @@ func (s *Service) ExchangeCode(ctx context.Context, req CodeExchangeRequest) (*T
 		Scope:       stored.Scope,
 	}
 	if scopeContains(stored.Scope, scopeOpenID) {
-		idToken, err := s.mintIDToken(now, stored, c.ClientID)
+		idToken, err := s.mintIDToken(now, stored, c.ClientID, person)
 		if err != nil {
 			return nil, err
 		}
 		resp.IDToken = idToken
 	}
 	return resp, nil
+}
+
+// SignedIn tells a client, by its own secret, who a person signed in to it
+// is now: the same answer the id_token gave, asked for anew. ErrAccessDenied
+// when they may no longer be let in.
+func (s *Service) SignedIn(ctx context.Context, tenantID, subjectID uuid.UUID, c *Client) (*Person, error) {
+	return s.admit(ctx, tenantID, subjectID, c)
+}
+
+// AuthenticateClient checks a confidential client's id and secret.
+func (s *Service) AuthenticateClient(ctx context.Context, tenantID uuid.UUID, clientID, secret string) (*Client, error) {
+	c, err := s.clients.Lookup(ctx, tenantID, clientID)
+	if err != nil || c.Type != TypeConfidential || c.SecretHash == "" || !verifySecret(c.SecretHash, secret) {
+		return nil, ErrInvalidClient
+	}
+	return c, nil
+}
+
+// admit tells who the subject is in client c, or ErrAccessDenied when they
+// may not be let into it.
+func (s *Service) admit(ctx context.Context, tenantID, subjectID uuid.UUID, c *Client) (*Person, error) {
+	p, err := s.people.Person(ctx, tenantID, subjectID, c.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	if len(c.Roles) == 0 {
+		p.Role = ""
+	} else if !contains(c.Roles, p.Role) {
+		return nil, ErrAccessDenied
+	}
+	return p, nil
 }
 
 // mintAccessToken issues a human-subject access token. Same claim shape as
@@ -155,10 +196,12 @@ func (s *Service) mintAccessToken(now time.Time, sub, clientID, scope string, te
 	return s.signer.Sign(tok)
 }
 
-// mintIDToken issues the OIDC id_token. aud is the client; nonce is echoed
+// mintIDToken issues the OIDC id_token: who the person is and, for a
+// client that declares roles, their `role` in it. sid names the SSO
+// session, by which a client asks whether the person is still signed in. aud is the client; nonce is echoed
 // when the client sent one; auth_time approximates "now" (a finer auth_time
 // arrives with the session's authenticated-at timestamp in a later cut).
-func (s *Service) mintIDToken(now time.Time, stored *StoredCode, clientID string) (string, error) {
+func (s *Service) mintIDToken(now time.Time, stored *StoredCode, clientID string, p *Person) (string, error) {
 	b := jwt.NewBuilder().
 		Issuer(s.issuer).
 		Subject(stored.SubjectID.String()).
@@ -166,7 +209,17 @@ func (s *Service) mintIDToken(now time.Time, stored *StoredCode, clientID string
 		IssuedAt(now).
 		Expiration(now.Add(s.ttl)).
 		Claim("auth_time", now.Unix()).
-		Claim("preferred_username", stored.SubjectUsername)
+		Claim("sid", stored.SessionID.String()).
+		Claim("preferred_username", p.Username)
+	for _, claim := range []struct{ scope, name, value string }{
+		{scopeEmail, "email", p.Email},
+		{scopeProfile, "name", p.DisplayName},
+		{scopeOpenID, "role", p.Role},
+	} {
+		if claim.value != "" && scopeContains(stored.Scope, claim.scope) {
+			b = b.Claim(claim.name, claim.value)
+		}
+	}
 	if stored.Nonce != "" {
 		b = b.Claim("nonce", stored.Nonce)
 	}

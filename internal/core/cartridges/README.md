@@ -1,27 +1,38 @@
 # core/cartridges
 
-Source-agnostic provider for the cartridge bundle that lives outside
-the backplane git repo. Backplane and worker read pipeline YAML and
-policy manifests from cartridges; this package is the single boundary
+Source-agnostic provider for the cartridges, which live outside the
+backplane git repo. The backplane reads workflow files, and the
+engines policy manifests, from cartridges; this package is the single boundary
 that abstracts where those files come from.
 
-A cartridge is just a directory of static files:
+A cartridge is a directory of static files. Where it stands under the
+cartridges root says what it is (`Ref.Kind`) and whose (`Ref.Customer`):
 
 ```
-<cartridges-root>/<id>/
-    pipelines/*.yaml                  ← orchestrator definitions
-    policies/<bucket>/*.meta.json     ← policy manifests
-    policies/<bucket>/*.<ext>         ← mechanism-specific sibling files
-                                        (.cedar, .prompt, .yaml, …)
-    apps/<app_id>/manifest.yaml       ← per-application cartridge:
-    apps/<app_id>/account.yaml          identity, state machine,
-    apps/<app_id>/descriptor.yaml       descriptor recipe
+shared/platform/                                  ← id platform
+shared/{products,apps,checks,frameworks}/<name>/  ← id checks.identity
+clients/<customer>/…                              ← id acme.checks.identity
 ```
 
-This package knows nothing about pipeline grammar or policy semantics —
+A folder that stands anywhere else is `ErrInvalidLayout`: nothing is left
+out in silence. Any of these may be in a cartridge:
+
+```
+client.yaml, <name>.client.yaml   ← OAuth clients
+workflows/*.yaml                  ← processes
+policies/<bucket>/*.meta.json     ← policy manifests
+policies/<bucket>/*.<ext>         ← mechanism-specific sibling files
+                                    (.cedar, .prompt, .yaml, …)
+manifest.yaml, account.yaml,      ← how an application's accounts are
+descriptor.yaml                     made: identity, states, recipe
+config.yaml                       ← tunable settings
+projection.json                   ← a standard's controls
+```
+
+This package knows nothing about the grammar of a workflow or policy semantics —
 it only enumerates cartridge ids, materialises files on disk, parses
 the app cartridge YAML into typed structs, and reports when something
-changes. Higher layers (`orchestrator/loader`,
+changes. Higher layers (`core/workflows`,
 `engines/policy_assessment`, `core/policies`, the future access_apply)
 consume the contents.
 
@@ -29,23 +40,26 @@ consume the contents.
 
 | File | Role |
 |---|---|
-| `interface.go` | `Ref`, `Provider`, `ErrNotFound`, `ErrInvalidManifest`. |
+| `interface.go` | `Ref`, `Kind`, `Provider`, `ErrNotFound`, `ErrInvalidLayout`, `ErrInvalidManifest`. |
 | `manifest.go` | `Manifest` (mirrors the `.meta.json` sidecar) + sidecar loader. |
 | `apps.go` | `AppCartridge` (manifest/account/descriptor projection), YAML loader, cross-file validator, `ErrInvalidApp`. |
-| `filesystem.go` | `FilesystemProvider` — top-level subdir = cartridge id, recursive walk under `policies/`, flat scan under `pipelines/`, per-app YAML triple under `apps/`. |
+| `clients.go` | `ClientManifest`, the OAuth clients of a cartridge. |
+| `filesystem.go` | `FilesystemProvider` — finds the cartridges on their shelves, walks `policies/` recursively, scans `workflows/` flat. |
 | `factory.go` | Named-provider registry. Only `filesystem` is registered today; a future `git` / `oci` / `zip` provider drops in alongside without touching callers. |
 | `watcher.go` | `Watcher` — mtime polling helper. Suffix filter, seed-without-trigger first scan, `Run(ctx, interval, onChange)` loop. |
-| `routes.go` | `RegisterRoutes(g, provider)` — `GET /cartridges`, `GET /cartridges/:id`, `GET /cartridges/:id/policies`, `GET /cartridges/:id/pipelines`, `GET /cartridges/:id/apps`, `GET /cartridges/:id/apps/:app_id`. Read-only. The render endpoint (`POST /cartridges/:id/apps/:app_id/descriptor`) lives in `core/descriptor` to avoid an import cycle. |
+| `routes.go` | `RegisterRoutes(g, provider)` — `GET /cartridges`, `GET /cartridges/:id`, `GET /cartridges/:id/policies`, `GET /cartridges/:id/workflows`, `GET /cartridges/:id/app`. Read-only. The render endpoint (`POST /cartridges/:id/app/descriptor`) lives in `core/descriptor` to avoid an import cycle. |
 
 ## Provider contract
 
 ```go
 type Provider interface {
-    List() ([]Ref, error)
+    List() ([]Ref, error)                                 // shared ones first
     Materialize(ref Ref) (string, error)                  // local dir on disk
     Policies(ref Ref) (map[string]Manifest, error)        // rule_id → manifest
-    Pipelines(ref Ref) ([]string, error)                  // absolute YAML paths
-    Apps(ref Ref) (map[string]AppCartridge, error)        // app_id → parsed app cartridge
+    Workflows(ref Ref) ([]string, error)                  // absolute YAML paths
+    App(ref Ref) (*AppCartridge, error)                   // nil when it has none
+    Config(ref Ref) (ConfigFragment, error)
+    Clients(ref Ref) (map[string]ClientManifest, error)   // client_id → manifest
 }
 ```
 
@@ -78,17 +92,18 @@ stays in effect.
 
 Suffix filter narrows what counts as a "change" for a given consumer:
 
-- `cmd/backplane` + `cmd/worker` watch `.yaml` → rebuild pipeline catalog.
-- Mechanism-host processes (Cedar PDP / policy-assessment action in the worker) watch
+- `cmd/backplane` watches `.yaml` → reads the workflows again.
+- `cmd/pdp` watches
   `.meta.json` + their mechanism-specific siblings → rebuild handler
-  state.
-- `core/policies` + `core/pipelines` sync loops do NOT use the watcher —
-  they tick on their own 5 s schedule under a Postgres advisory lock.
+  state. `cmd/worker` reads the policies once, at start.
+- The `core/policies` + `core/oauth_clients` sync loops do NOT use the
+  watcher — they tick on their own 5 s schedule under a Postgres
+  advisory lock.
 
 ## What this package does NOT do
 
 - **No grammar / policy-DSL parsing.** That's the consumer's job
-  (orchestrator loader for YAML pipelines, mechanism handlers for
+  (`core/workflows` for workflow files, mechanism handlers for
   policy bodies).
 - **No catalog management.** No in-memory list of every loaded rule —
   consumers keep that.

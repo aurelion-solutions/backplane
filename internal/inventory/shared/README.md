@@ -29,8 +29,7 @@ the vocab here keeps the relations one-way: every slice imports
 
 - Hold logic. No services, no repositories. Constants and small
   validation helpers (`Valid()` methods) only.
-- Hold cross-layer vocabularies. Engine / policy / pipeline
+- Hold cross-layer vocabularies. Engine / policy / workflow
   vocabularies live in their respective layers.
-- Re-export upstream types. Each constant is defined here, even if
-  the same string appears in a kernel migration — the inventory
-  layer owns its enum vocabulary directly.
+- Re-export upstream types. Each constant is defined here: the inventory layer
+  owns its enum vocabulary.

@@ -84,11 +84,15 @@ func New(d Deps) *Manager {
 // Algorithm per cartridge:
 //
 //	manifests = provider.Policies(ref)
-//	active    = repo.ListActiveByCartridge(ref)
 //	for ruleID, m in manifests:
 //	    Upsert(buildPolicy(ref, m))         // insert OR update OR resurrect
-//	for ruleID, row in active where ruleID not in manifests:
-//	    MarkRemoved(row.id, now)
+//
+// and after them, for every active row no cartridge has the rule of any
+// more — a rule taken out, or a whole cartridge gone:
+//
+//	MarkRemoved(row.id, now)
+//
+// The rows of a cartridge that failed to read stay as they are.
 //
 // The Upsert path covers all three transitions in one statement —
 // `ON CONFLICT … DO UPDATE` sets is_active=TRUE and clears removed_at,
@@ -102,22 +106,23 @@ func (m *Manager) Sync(ctx context.Context) (SyncReport, error) {
 	report.CartridgesScanned = len(refs)
 	now := m.now()
 
+	active, err := m.repo.ListActive(ctx)
+	if err != nil {
+		return report, err
+	}
+	type rule struct{ cartridge, id string }
+	kept := map[rule]bool{}
+	unread := map[string]bool{}
 	for _, ref := range refs {
 		manifests, err := m.provider.Policies(ref)
 		if err != nil {
 			m.log.Warn("policies sync: provider failed",
 				slog.String("cartridge", ref.ID), slog.Any("err", err))
+			unread[ref.ID] = true
 			continue
 		}
-		active, err := m.repo.ListActiveByCartridge(ctx, ref.ID)
-		if err != nil {
-			m.log.Warn("policies sync: list active failed",
-				slog.String("cartridge", ref.ID), slog.Any("err", err))
-			continue
-		}
-		seenInManifest := map[string]struct{}{}
 		for ruleID, manifest := range manifests {
-			seenInManifest[ruleID] = struct{}{}
+			kept[rule{ref.ID, ruleID}] = true
 			existing, _ := m.repo.GetByNaturalKey(ctx, ref.ID, ruleID)
 			row := m.buildPolicy(ref.ID, manifest, existing, now)
 			if err := m.repo.Upsert(ctx, row); err != nil {
@@ -133,19 +138,19 @@ func (m *Manager) Sync(ctx context.Context) (SyncReport, error) {
 				report.Updated++
 			}
 		}
-		for _, row := range active {
-			if _, ok := seenInManifest[row.RuleID]; ok {
-				continue
-			}
-			if err := m.repo.MarkRemoved(ctx, row.ID, now); err != nil {
-				m.log.Warn("policies sync: mark removed failed",
-					slog.String("cartridge", ref.ID),
-					slog.String("rule_id", row.RuleID),
-					slog.Any("err", err))
-				continue
-			}
-			report.Removed++
+	}
+	for _, row := range active {
+		if kept[rule{row.CartridgeRef, row.RuleID}] || unread[row.CartridgeRef] {
+			continue
 		}
+		if err := m.repo.MarkRemoved(ctx, row.ID, now); err != nil {
+			m.log.Warn("policies sync: mark removed failed",
+				slog.String("cartridge", row.CartridgeRef),
+				slog.String("rule_id", row.RuleID),
+				slog.Any("err", err))
+			continue
+		}
+		report.Removed++
 	}
 	return report, nil
 }

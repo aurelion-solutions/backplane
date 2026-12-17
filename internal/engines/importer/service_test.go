@@ -84,11 +84,11 @@ func TestImport_StatusFromMigratedPassword(t *testing.T) {
 	}
 }
 
-type fakeCartridge struct{ files map[string]string } // "<bundle>/<id>" → yaml
+type fakeCartridge struct{ files map[string]string } // "<customer>/<id>" → yaml
 type fakeSecrets struct{ secrets map[string]string }
 
-func (c *fakeCartridge) WriteClient(bundle, clientID, yaml string) error {
-	c.files[bundle+"/"+clientID] = yaml
+func (c *fakeCartridge) WriteClient(customer, clientID, yaml string) error {
+	c.files[customer+"/"+clientID] = yaml
 	return nil
 }
 func (s *fakeSecrets) PutSecret(ref, value string) error {
@@ -114,8 +114,8 @@ func TestImport_GeneratesClientCartridge(t *testing.T) {
 	if rep.ClientsImported != 2 || rep.ClientsSkipped != 1 {
 		t.Fatalf("imported=%d skipped=%d, want 2/1", rep.ClientsImported, rep.ClientsSkipped)
 	}
-	if rep.Bundle != "keycloak-acme" {
-		t.Errorf("bundle = %q, want keycloak-acme", rep.Bundle)
+	if rep.Customer != "keycloak-acme" {
+		t.Errorf("customer = %q, want keycloak-acme", rep.Customer)
 	}
 	spa := cart.files["keycloak-acme/spa"]
 	if !strings.Contains(spa, "type: public") || !strings.Contains(spa, "authorization_code") {
@@ -150,11 +150,11 @@ func TestImport_Idempotent(t *testing.T) {
 	}
 }
 
-func TestBundleName_FallsBackWithoutGroup(t *testing.T) {
-	if got := bundleName("keycloak", ""); got != "keycloak-import" {
-		t.Errorf("bundleName no group = %q, want keycloak-import", got)
+func TestCustomerName_FallsBackWithoutGroup(t *testing.T) {
+	if got := customerName("keycloak", ""); got != "keycloak-import" {
+		t.Errorf("customerName no group = %q, want keycloak-import", got)
 	}
-	if got := bundleName("keycloak", "Acme Corp"); got != "keycloak-acme-corp" {
-		t.Errorf("bundleName = %q, want keycloak-acme-corp", got)
+	if got := customerName("keycloak", "Acme Corp"); got != "keycloak-acme-corp" {
+		t.Errorf("customerName = %q, want keycloak-acme-corp", got)
 	}
 }

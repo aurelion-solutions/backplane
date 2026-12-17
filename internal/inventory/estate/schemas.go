@@ -7,7 +7,9 @@ package estate
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
+	"time"
 )
 
 // Report is what a connector's collect brought: the objects of one
@@ -117,6 +119,12 @@ type GivenSiteWire struct {
 	At   string `json:"at"`
 }
 
+// ExpectedWire is the product that expects an object, and since when.
+type ExpectedWire struct {
+	By    string `json:"by"`
+	Since string `json:"since"`
+}
+
 // SightingWire is an object a source still sees, and when it last
 // brought it.
 type SightingWire struct {
@@ -163,14 +171,18 @@ func newLandingWire(l *Landed) LandingWire {
 type ObjectWire struct {
 	Kind string `json:"kind"`
 	// Layer is null for a network, which is on none.
-	Layer  *string           `json:"layer"`
-	Name   string            `json:"name"`
-	Site   *string           `json:"site"`
-	Attrs  map[string]any    `json:"attrs"`
+	Layer *string        `json:"layer"`
+	Name  string         `json:"name"`
+	Site  *string        `json:"site"`
+	Attrs map[string]any `json:"attrs"`
+	// Labels are what people and products put on it.
 	Labels map[string]string `json:"labels"`
 	// Gone is set once sources saw it and none does any more.
 	Gone   bool   `json:"gone"`
 	SeenAt string `json:"seen_at"`
+	// Expected says who expects it and since when, for an object no
+	// report has brought yet; null for one of the estate.
+	Expected *ExpectedWire `json:"expected"`
 	// Given is the site a person gave it; null when nobody did.
 	Given *GivenSiteWire `json:"given"`
 	// SeenBy is when each source saw it, the earliest first.
@@ -180,7 +192,9 @@ type ObjectWire struct {
 }
 
 // ChangeWire is one object of a page of GET /estate/changes.
-// ChangedAt is in seconds since 1970-01-01 UTC.
+// ChangedAt is in seconds since 1970-01-01 UTC. Object is null once the
+// object was taken out: one that was only expected, and is there now or
+// expected no more.
 type ChangeWire struct {
 	ID        string      `json:"id"`
 	ChangedAt int64       `json:"changed_at"`
@@ -214,9 +228,41 @@ type RenameSiteRequest struct {
 	To   string `json:"to"`
 }
 
+// ExpectRequest is all a product expects, in place of what it expected
+// before.
+type ExpectRequest struct {
+	Objects []ExpectationWire `json:"objects"`
+}
+
+// ExpectationWire is one object expected.
+type ExpectationWire struct {
+	ID    string         `json:"id"`
+	Kind  string         `json:"kind"`
+	Name  string         `json:"name"`
+	Names []string       `json:"names"`
+	Attrs map[string]any `json:"attrs"`
+	Since time.Time      `json:"since"`
+}
+
+// RelabelRequest sets labels on objects and takes the labels of some
+// keys off them.
+type RelabelRequest struct {
+	IDs    []string          `json:"ids"`
+	Set    map[string]string `json:"set"`
+	Remove []string          `json:"remove"`
+}
+
+// RelabeledWire names the objects whose labels changed.
+type RelabeledWire struct {
+	Changed []string `json:"changed"`
+}
+
 const wireTime = "2006-01-02T15:04:05.999999Z07:00"
 
-func newChangeWire(o *Object, relations []*Relation, packages []*Package, seen []*Presence) ChangeWire {
+func newChangeWire(o *Object, labels map[string]string, relations []*Relation, packages []*Package, seen []*Presence) ChangeWire {
+	if o.ExpectedBy != "" && o.Gone {
+		return ChangeWire{ID: o.ID, ChangedAt: o.ChangedAt.Unix()}
+	}
 	w := &ObjectWire{
 		Kind:      o.Kind,
 		Name:      o.Name,
@@ -228,6 +274,10 @@ func newChangeWire(o *Object, relations []*Relation, packages []*Package, seen [
 		SeenBy:    make([]SeenWire, 0, len(seen)),
 		Relations: make([]RelationWire, 0, len(relations)),
 		Packages:  make([]PackageWire, 0, len(packages)),
+	}
+	maps.Copy(w.Labels, labels)
+	if o.ExpectedBy != "" {
+		w.Expected = &ExpectedWire{By: o.ExpectedBy, Since: o.LastSeenAt.UTC().Format(wireTime)}
 	}
 	if o.GivenSite != nil {
 		w.Given = &GivenSiteWire{Site: *o.GivenSite, By: o.GivenBy, At: o.GivenAt.UTC().Format(wireTime)}

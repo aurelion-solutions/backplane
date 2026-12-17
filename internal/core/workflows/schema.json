@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aurelion.dev/schemas/workflow.schema.json",
+  "title": "Aurelion workflow",
+  "description": "A process written as a file: steps, each calling one action, and the ways between them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["workflow"],
+  "properties": {
+    "workflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "schema_version", "steps"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "description": "Its name: lowercase words joined by dots, as compliance.watch."
+        },
+        "version": { "type": "integer", "minimum": 1, "description": "Raised with every change of the file. A run goes on by the version it began with." },
+        "schema_version": { "const": 1 },
+        "args": { "type": ["object", "null"], "description": "What a run is given, as a JSON Schema. Left out, a run is given nothing." },
+        "triggers": { "type": ["array", "null"], "items": { "$ref": "#/$defs/trigger" }, "description": "What starts a run by itself. Anyone may start one by hand." },
+        "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } }
+      }
+    }
+  },
+  "$defs": {
+    "span": { "type": "string", "pattern": "^\\d{1,9}(s|m|h|d)$", "description": "A span of time: 30s, 15m, 6h, 1d." },
+    "trigger": { "oneOf": [{ "$ref": "#/$defs/schedule" }, { "$ref": "#/$defs/event" }] },
+    "schedule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "oneOf": [{ "required": ["cron"] }, { "required": ["every"] }],
+      "properties": {
+        "type": { "const": "schedule" },
+        "cron": { "type": "string", "description": "Five fields, on UTC's clock." },
+        "every": { "$ref": "#/$defs/span" },
+        "args": { "type": "object", "description": "What the run is given. The moment it was due is put in _scheduled_at when the workflow takes it." }
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "routing_key"],
+      "properties": {
+        "type": { "const": "mq" },
+        "routing_key": { "type": "string", "minLength": 1, "description": "The event's name, as workflow.run.completed." },
+        "match": { "type": "object", "description": "What its payload must hold." },
+        "args": { "type": "object", "description": "What the run is given whatever the payload says." },
+        "args_from_payload": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1 }, "description": "Args read from the payload, each at a dotted path." }
+      }
+    },
+    "step": { "oneOf": [{ "$ref": "#/$defs/call" }, { "$ref": "#/$defs/wait" }] },
+    "step_name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "next": {
+      "type": ["array", "null"],
+      "description": "The steps below it the run goes on to: a name, always; a name over if, when that comes to something; a name over else, when none of the ifs does.",
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/step_name" },
+          {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "propertyNames": { "$ref": "#/$defs/step_name" },
+            "additionalProperties": {
+              "oneOf": [
+                { "enum": ["else", null] },
+                { "type": "object", "additionalProperties": false, "required": ["if"], "properties": { "if": {} } }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "engine", "action"],
+      "properties": {
+        "name": { "$ref": "#/$defs/step_name" },
+        "engine": { "type": "string", "minLength": 1 },
+        "action": { "type": "string", "minLength": 1 },
+        "args": { "type": "object", "description": "${args.X} is what the run was given, ${steps.S.result.X} what a step before it answered, ${secrets.X} a secret of the settings — only for an action that takes secrets." },
+        "on_error": { "enum": ["fail", "continue"], "description": "Whether its failure ends the run; it does by default." },
+        "next": { "$ref": "#/$defs/next" },
+        "worker": { "type": "string", "description": "The label its worker must bear, as site=fra-1." },
+        "timeout": { "$ref": "#/$defs/span" }
+      }
+    },
+    "wait": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type", "event", "timeout"],
+      "properties": {
+        "name": { "$ref": "#/$defs/step_name" },
+        "type": { "const": "wait_for_event" },
+        "event": { "type": "string", "minLength": 1, "description": "The event it waits for. A person may say go on in its stead." },
+        "match": { "type": "object", "description": "What its payload must hold." },
+        "timeout": { "$ref": "#/$defs/span" },
+        "on_timeout": { "const": "fail" },
+        "next": { "$ref": "#/$defs/next" }
+      }
+    }
+  }
+}

@@ -47,7 +47,7 @@ rather than a silent pass.
 
 ## Posture
 
-Evaluated by the [`ispm-credential-posture`](../../../../cartridges/ispm-credential-posture/)
+Evaluated by the [`checks.credentials`](../../../../cartridges/shared/checks/credentials/)
 cartridge during the `policy_assessment.assess` secret pass. Findings
 target the secret on the `(target_type, target_id)` axis — `target_type`
 is `secret_plain` or `secret_certificate`. Checks cover long-lived

@@ -1,6 +1,6 @@
 # access_generate.actions
 
-Orchestrator entry points into the access-generate engine. One
+What workflows call of the access-generate engine. One
 sub-package per action.
 
 | Action | Pair | Purpose |

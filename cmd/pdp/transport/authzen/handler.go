@@ -68,7 +68,7 @@ func evaluateHandler(deps Deps) echo.HandlerFunc {
 
 // buildFacts shapes the canonical Facts the engine consumes from the
 // AuthZen envelope. The AuthZen wire shape calls the actor "subject" —
-// Aurelion's kernel contract calls it "principal", so we translate
+// Aurelion's own contract calls it "principal", so we translate
 // `req.Subject` → `Facts.Principal` here. The caller (IdP / gateway)
 // is responsible for putting the relevant signals in `context.*` and
 // any extra entity records in `context.entities`.

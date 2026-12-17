@@ -19,7 +19,7 @@ var devTenant = uuid.MustParse("00000000-0000-0000-0000-000000000001")
 
 // --- fakes ---
 
-// fakeProvider serves a fixed bundle → clients map. Only List + Clients are
+// fakeProvider serves a fixed cartridge → clients map. Only List + Clients are
 // exercised; the rest satisfy the interface.
 type fakeProvider struct {
 	clients map[string]map[string]cartridges.ClientManifest // ref → client_id → manifest
@@ -42,8 +42,8 @@ func (f *fakeProvider) Materialize(cartridges.Ref) (string, error) { return "", 
 func (f *fakeProvider) Policies(cartridges.Ref) (map[string]cartridges.Manifest, error) {
 	return nil, nil
 }
-func (f *fakeProvider) Pipelines(cartridges.Ref) ([]string, error) { return nil, nil }
-func (f *fakeProvider) Apps(cartridges.Ref) (map[string]cartridges.AppCartridge, error) {
+func (f *fakeProvider) Workflows(cartridges.Ref) ([]string, error) { return nil, nil }
+func (f *fakeProvider) App(cartridges.Ref) (*cartridges.AppCartridge, error) {
 	return nil, nil
 }
 func (f *fakeProvider) Config(cartridges.Ref) (cartridges.ConfigFragment, error) {
@@ -78,15 +78,6 @@ func (r *memRepo) Upsert(_ context.Context, _ bun.IDB, c *oauth_clients.OAuthCli
 	c.RemovedAt = nil
 	r.rows[c.ClientID] = c
 	return nil
-}
-func (r *memRepo) ListActiveByCartridge(_ context.Context, _ bun.IDB, ref string) ([]*oauth_clients.OAuthClient, error) {
-	var out []*oauth_clients.OAuthClient
-	for _, row := range r.rows {
-		if row.CartridgeRef == ref && row.IsActive {
-			out = append(out, row)
-		}
-	}
-	return out, nil
 }
 func (r *memRepo) ListActiveManaged(_ context.Context, _ bun.IDB) ([]*oauth_clients.OAuthClient, error) {
 	var out []*oauth_clients.OAuthClient
@@ -149,7 +140,7 @@ func publicClient(id string) cartridges.ClientManifest {
 func TestSync_UpsertsPublicClient(t *testing.T) {
 	repo := newMemRepo()
 	p := &fakeProvider{clients: map[string]map[string]cartridges.ClientManifest{
-		"glyph": {"glyph-spa": publicClient("glyph-spa")},
+		"products.glyph": {"glyph-spa": publicClient("glyph-spa")},
 	}}
 	rep, err := newManager(p, repo).Sync(context.Background())
 	if err != nil {
@@ -159,7 +150,7 @@ func TestSync_UpsertsPublicClient(t *testing.T) {
 		t.Fatalf("upserted = %d, want 1", rep.Upserted)
 	}
 	row := repo.rows["glyph-spa"]
-	if row == nil || row.CartridgeRef != "glyph" || !row.IsActive {
+	if row == nil || row.CartridgeRef != "products.glyph" || !row.IsActive {
 		t.Fatalf("bad row: %+v", row)
 	}
 }
@@ -172,7 +163,7 @@ func TestSync_AdoptsExistingSeedRow(t *testing.T) {
 		// no cartridge_ref — a manual/seed row
 	}
 	p := &fakeProvider{clients: map[string]map[string]cartridges.ClientManifest{
-		"glyph": {"glyph-spa": publicClient("glyph-spa")},
+		"products.glyph": {"glyph-spa": publicClient("glyph-spa")},
 	}}
 	if _, err := newManager(p, repo).Sync(context.Background()); err != nil {
 		t.Fatalf("sync: %v", err)
@@ -181,7 +172,7 @@ func TestSync_AdoptsExistingSeedRow(t *testing.T) {
 	if row.ID != seedID {
 		t.Errorf("adoption changed row id: %s != %s", row.ID, seedID)
 	}
-	if row.CartridgeRef != "glyph" {
+	if row.CartridgeRef != "products.glyph" {
 		t.Errorf("seed not adopted: cartridge_ref = %q", row.CartridgeRef)
 	}
 }
@@ -189,8 +180,8 @@ func TestSync_AdoptsExistingSeedRow(t *testing.T) {
 func TestSync_ConflictFailsClosed(t *testing.T) {
 	repo := newMemRepo()
 	p := &fakeProvider{clients: map[string]map[string]cartridges.ClientManifest{
-		"glyph":   {"shared": publicClient("shared")},
-		"popular": {"shared": publicClient("shared")},
+		"products.glyph": {"shared": publicClient("shared")},
+		"platform":       {"shared": publicClient("shared")},
 	}}
 	rep, err := newManager(p, repo).Sync(context.Background())
 	if err != nil {
@@ -210,14 +201,14 @@ func TestSync_ConflictFailsClosed(t *testing.T) {
 func TestSync_RemovesWhenGone(t *testing.T) {
 	repo := newMemRepo()
 	p := &fakeProvider{clients: map[string]map[string]cartridges.ClientManifest{
-		"glyph": {"glyph-spa": publicClient("glyph-spa")},
+		"products.glyph": {"glyph-spa": publicClient("glyph-spa")},
 	}}
 	m := newManager(p, repo)
 	if _, err := m.Sync(context.Background()); err != nil {
 		t.Fatalf("sync 1: %v", err)
 	}
 	// Remove the client from the cartridge, re-sync.
-	p.clients["glyph"] = map[string]cartridges.ClientManifest{}
+	p.clients["products.glyph"] = map[string]cartridges.ClientManifest{}
 	rep, err := m.Sync(context.Background())
 	if err != nil {
 		t.Fatalf("sync 2: %v", err)
@@ -257,7 +248,7 @@ func TestSync_RemovesWhenBundleDeleted(t *testing.T) {
 func TestSync_SkipsConfidentialWithoutResolver(t *testing.T) {
 	repo := newMemRepo()
 	p := &fakeProvider{clients: map[string]map[string]cartridges.ClientManifest{
-		"glyph": {"conf": confidentialClient("conf", "some_ref")},
+		"products.glyph": {"conf": confidentialClient("conf", "some_ref")},
 	}}
 	// newManager wires no SecretResolver.
 	rep, err := newManager(p, repo).Sync(context.Background())
@@ -272,7 +263,7 @@ func TestSync_SkipsConfidentialWithoutResolver(t *testing.T) {
 func TestSync_ConfidentialResolvesSecret(t *testing.T) {
 	repo := newMemRepo()
 	p := &fakeProvider{clients: map[string]map[string]cartridges.ClientManifest{
-		"glyph": {"glyph-demo": confidentialClient("glyph-demo", "demo_secret")},
+		"products.glyph": {"glyph-demo": confidentialClient("glyph-demo", "demo_secret")},
 	}}
 	secrets := fakeSecrets{m: map[string]string{"demo_secret": "s3cret"}}
 	rep, err := newManagerWithSecrets(p, repo, secrets).Sync(context.Background())
@@ -291,7 +282,7 @@ func TestSync_ConfidentialResolvesSecret(t *testing.T) {
 func TestSync_ConfidentialMissingRef(t *testing.T) {
 	repo := newMemRepo()
 	p := &fakeProvider{clients: map[string]map[string]cartridges.ClientManifest{
-		"glyph": {"conf": confidentialClient("conf", "")}, // no secret_ref
+		"products.glyph": {"conf": confidentialClient("conf", "")}, // no secret_ref
 	}}
 	rep, _ := newManagerWithSecrets(p, repo, fakeSecrets{m: map[string]string{}}).Sync(context.Background())
 	if rep.Upserted != 0 || len(repo.rows) != 0 {
@@ -302,7 +293,7 @@ func TestSync_ConfidentialMissingRef(t *testing.T) {
 func TestSync_ConfidentialUnresolvableRefFailsClosed(t *testing.T) {
 	repo := newMemRepo()
 	p := &fakeProvider{clients: map[string]map[string]cartridges.ClientManifest{
-		"glyph": {"conf": confidentialClient("conf", "missing_ref")},
+		"products.glyph": {"conf": confidentialClient("conf", "missing_ref")},
 	}}
 	// resolver has no such key → fail-closed, not synced.
 	rep, _ := newManagerWithSecrets(p, repo, fakeSecrets{m: map[string]string{}}).Sync(context.Background())

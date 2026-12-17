@@ -18,8 +18,10 @@ import (
 //   - toCreate: planned entries with no live match in current
 //   - toTombstone: live current rows that no longer appear in planned
 //
-// Matching key is (kind, application_id, capability_id, source_rule_id).
-// `source_rule_id` lives inside `Justification` for v1 — sources
+// Matching key is (kind, state, application_id, capability_id,
+// source_rule_id, valid_from, valid_until): a rule that now gives a
+// longer grace or a blocked account in place of an active one replaces
+// its initiative. `source_rule_id` and the window live inside `Justification` for v1 — sources
 // write it on Create, so on the current side we read it back from
 // `Justification["source_rule_id"]`. Two planned entries from
 // different rules pointing at the same (application, capability)
@@ -60,6 +62,8 @@ type matchKey struct {
 	applicationID uuid.UUID
 	capabilityID  uuid.UUID // zero UUID = account-init (capability_id NULL)
 	sourceRuleID  string
+	state         string
+	from, until   string // as the rule named them; "" when it did not
 }
 
 func keyOfPlanned(p plannedInitiative) matchKey {
@@ -67,6 +71,9 @@ func keyOfPlanned(p plannedInitiative) matchKey {
 		kind:          p.Kind,
 		applicationID: p.ApplicationID,
 		sourceRuleID:  p.SourceRuleID,
+		state:         p.State,
+		from:          text(p.Justification, "valid_from"),
+		until:         text(p.Justification, "valid_until"),
 	}
 	if p.CapabilityID != nil {
 		k.capabilityID = *p.CapabilityID
@@ -78,17 +85,23 @@ func keyOfCurrent(c *initiatives.Initiative) matchKey {
 	k := matchKey{
 		kind:          c.Kind,
 		applicationID: c.ApplicationID,
+		sourceRuleID:  text(c.Justification, "source_rule_id"),
+		state:         c.State,
+		from:          text(c.Justification, "valid_from"),
+		until:         text(c.Justification, "valid_until"),
 	}
 	if c.CapabilityID != nil {
 		k.capabilityID = *c.CapabilityID
 	}
-	if v, ok := c.Justification["source_rule_id"].(string); ok {
-		k.sourceRuleID = v
-	}
 	return k
 }
 
-// sortRulesByID gives loadInheritanceRules a stable output order so
+func text(m map[string]any, key string) string {
+	v, _ := m[key].(string)
+	return v
+}
+
+// sortRulesByID gives loadRules a stable output order so
 // diff results (and audit trails downstream) do not flip between
 // runs based on cartridge file iteration order.
 func sortRulesByID(rs []InheritanceRule) {

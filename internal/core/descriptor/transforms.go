@@ -35,6 +35,8 @@ func compileTransforms(names []string) ([]Transform, error) {
 			out = append(out, transformUpper)
 		case "remove_diacritics":
 			out = append(out, transformRemoveDiacritics)
+		case "remove_spaces":
+			out = append(out, transformRemoveSpaces)
 		case "truncate":
 			n, err := strconv.Atoi(arg)
 			if err != nil || n < 0 {
@@ -48,7 +50,23 @@ func compileTransforms(names []string) ([]Transform, error) {
 	return out, nil
 }
 
+// maxLength is the shortest a field is truncated to; 0 for not at all.
+func maxLength(names []string) int {
+	shortest := 0
+	for _, raw := range names {
+		if name, arg, _ := strings.Cut(raw, ":"); name == "truncate" {
+			if n, err := strconv.Atoi(arg); err == nil && (shortest == 0 || n < shortest) {
+				shortest = n
+			}
+		}
+	}
+	return shortest
+}
+
 func transformLower(in string) (string, error) { return strings.ToLower(in), nil }
+func transformRemoveSpaces(in string) (string, error) {
+	return strings.Join(strings.Fields(in), ""), nil
+}
 func transformUpper(in string) (string, error) { return strings.ToUpper(in), nil }
 
 // transformRemoveDiacritics normalises the string to NFD and drops

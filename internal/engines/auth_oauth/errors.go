@@ -27,6 +27,9 @@ var (
 	// the client. Fatal at /authorize: the server must NOT
 	// redirect to an unregistered URI, so this is shown, never forwarded.
 	ErrInvalidRedirectURI = errors.New("auth_oauth: invalid redirect_uri")
+	// ErrAccessDenied — the person is suspended, gone, or has no role in a
+	// client that asks for one.
+	ErrAccessDenied = errors.New("auth_oauth: access denied")
 	// ErrUnsupportedResponseType — response_type other than "code".
 	ErrUnsupportedResponseType = errors.New("auth_oauth: unsupported response_type")
 	// ErrInvalidRequest — a required authorize parameter is missing or

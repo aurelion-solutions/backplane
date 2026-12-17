@@ -13,25 +13,21 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// appsSubdir is the conventional layout for per-application cartridges
-// inside a bundle: <bundle>/apps/<app_id>/.
-const appsSubdir = "apps"
-
-// File names inside an app cartridge directory.
+// The files that say how an application's accounts are made.
 const (
 	appManifestFile   = "manifest.yaml"
 	appAccountFile    = "account.yaml"
 	appDescriptorFile = "descriptor.yaml"
 )
 
-// ErrInvalidApp is returned when an app cartridge under apps/<id>/
+// ErrInvalidApp is returned when an application's cartridge
 // fails to parse or violates the contract (missing required fields,
 // transitions reference unknown states, descriptor fields mix shapes,
 // …).
 var ErrInvalidApp = errors.New("cartridges: invalid app")
 
-// AppCartridge is the in-memory projection of one
-// <bundle>/apps/<app_id>/ directory.
+// AppCartridge is how the accounts of one application are made: the three
+// files read.
 type AppCartridge struct {
 	ID         string              `json:"id"`
 	Manifest   AppManifest         `json:"manifest"`
@@ -71,8 +67,12 @@ type AccountTransition struct {
 }
 
 // Descriptor mirrors descriptor.yaml.
+//
+// Username names the field that is the account's name in the system: by
+// it the account is known ever after.
 type Descriptor struct {
-	Fields map[string]DescriptorField `yaml:"fields" json:"fields"`
+	Username string                     `yaml:"username" json:"username"`
+	Fields   map[string]DescriptorField `yaml:"fields" json:"fields"`
 }
 
 // DescriptorField is one entry in descriptor.yaml `fields:` map.
@@ -130,6 +130,7 @@ func parseYAMLFile(path string, out any) error {
 //   - account.states is non-empty
 //   - account.initial_state is one of account.states
 //   - every transition references known states
+//   - descriptor.username names one of the descriptor's template fields
 //   - every descriptor field is either template-shaped or by_state-shaped
 //   - every by_state key references a known account state
 func validateAppCartridge(app AppCartridge) error {
@@ -160,6 +161,10 @@ func validateAppCartridge(app AppCartridge) error {
 			return fmt.Errorf("%w: %s: transitions[%d].to %q not in states",
 				ErrInvalidApp, app.BasePath, i, t.To)
 		}
+	}
+	if app.Descriptor.Fields[app.Descriptor.Username].Template == "" {
+		return fmt.Errorf("%w: %s: descriptor.username must name a field with a template, not %q",
+			ErrInvalidApp, app.BasePath, app.Descriptor.Username)
 	}
 	for name, f := range app.Descriptor.Fields {
 		hasTemplate := f.Template != ""

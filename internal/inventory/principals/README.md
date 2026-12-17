@@ -32,6 +32,13 @@ the row.
 Principal `active` vs `locked` vs `terminated`, etc. Single
 location, single decision.
 
+## HTTP
+
+`GET /principals?employment_id=` answers the principal of one employment, or
+an empty list. The rest is `GET /principals`, `GET /principals/{id}`,
+`/attributes`, `POST /principals`, and `POST /principals/{id}/lock` and
+`/unlock`.
+
 ## Access posture
 
 Access grants (Accounts, CapabilityGrants) attach to the Principal,

@@ -101,7 +101,7 @@ collision resolver. The descriptor map ends up with the original type
 `RegisterRoutes(g, provider)` mounts one endpoint:
 
 ```
-POST /cartridges/{id}/apps/{app_id}/descriptor
+POST /cartridges/{id}/app/descriptor
 ```
 
 Request body:
@@ -130,7 +130,7 @@ Status codes:
 
 - `200` — render succeeded
 - `400` — `target_state` missing or body malformed
-- `404` — bundle id or app id unknown
+- `404` — no such cartridge, or it does not say how accounts are made
 - `422` — template execution, transform, or resolver failed (typically
   a missing principal field under `missingkey=error`)
 - `500` — `NewRenderer` rejected the cartridge (cycle, undeclared ref,

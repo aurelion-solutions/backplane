@@ -80,7 +80,7 @@ path (`Upsert`) stays internal to ingest; it is not exposed here.
 
 ## Posture
 
-The `ispm-consent-grants` cartridge evaluates presented apps and grants
+The `checks.consents` cartridge evaluates presented apps and grants
 and emits findings that target the app or the grant directly: unresolved
 app with sensitive scope, unverified publisher with high-risk consent,
 display-name collision, publisher mismatch, consent without owner, stale

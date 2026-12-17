@@ -42,8 +42,8 @@ type Provider interface {
 // the engine consumes. It grows as providers surface more (groups, roles,
 // access facts); today it carries directory users and OAuth clients.
 type Payload struct {
-	// Group is the source's grouping unit (e.g. a Keycloak realm). It suffixes
-	// the cartridge bundle generated clients land in. May be empty.
+	// Group is the source's grouping unit (e.g. a Keycloak realm). It ends
+	// the name of the customer generated clients land under. May be empty.
 	Group       string
 	Users       []ImportUser
 	Clients     []ImportClient
@@ -84,16 +84,16 @@ type ImportReport struct {
 	ClientsImported int    `json:"clients_imported"` // cartridge YAML written
 	ClientsSkipped  int    `json:"clients_skipped"`  // no usable grant, skipped
 	GroupsFound     int    `json:"groups_found"`     // not imported (no model)
-	// Bundle is the cartridge bundle the client YAML was written to (for the
-	// "review + commit" prompt). Empty when no client was imported.
-	Bundle string `json:"bundle,omitempty"`
+	// Customer is whose cartridges the client YAML was written among:
+	// clients/<customer>/apps/<client>/. Empty when no client was imported.
+	Customer string `json:"customer,omitempty"`
 }
 
-// CartridgeWriter writes a generated client manifest into a cartridge
-// bundle's clients/ directory (config-as-code scaffolding). The composition
+// CartridgeWriter writes a generated client manifest as the sign-in of one
+// of a customer's applications (config-as-code scaffolding). The composition
 // root wires a filesystem writer rooted at the cartridges path.
 type CartridgeWriter interface {
-	WriteClient(bundle, clientID, yaml string) error
+	WriteClient(customer, clientID, yaml string) error
 }
 
 // SecretWriter stores a confidential client's secret in the secret manager

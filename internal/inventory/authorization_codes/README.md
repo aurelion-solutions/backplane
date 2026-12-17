@@ -19,7 +19,7 @@ codes are never listed or exposed.
 | `tenant_id` | tenant scope |
 | `code_hash` | SHA-256 hex of the opaque code — **raw code is never stored** (it lives only in the redirect), so a leaked row can't be exchanged |
 | `client_id`, `redirect_uri` | pinned at mint; the exchange must present the same pair |
-| `subject_id`, `subject_username` | the directory user the human authenticated as — becomes the `sub` / `preferred_username` of the id_token |
+| `subject_id` | the directory user the human authenticated as — becomes the `sub` of the id_token; who they are is read when the code is exchanged |
 | `scope` | granted scope (space-delimited) |
 | `code_challenge`, `code_challenge_method` | PKCE binding, verified at `/token` (`S256` only) |
 | `nonce` | OIDC nonce, echoed into the id_token |

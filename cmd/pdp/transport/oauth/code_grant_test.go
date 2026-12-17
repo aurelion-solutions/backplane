@@ -6,6 +6,7 @@ package oauth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -73,22 +74,51 @@ func (s *memCodes) Consume(_ context.Context, _ uuid.UUID, h string) (*auth_oaut
 type fakeSessions struct {
 	token   string
 	subject *Subject
+	ended   map[uuid.UUID]bool
+	down    bool
 }
 
 func (f fakeSessions) Resolve(_ context.Context, _ uuid.UUID, token string) (*Subject, error) {
 	if token == f.token {
 		return f.subject, nil
 	}
-	return nil, errNoClient
+	return nil, ErrNoSession
+}
+
+func (f fakeSessions) ResolveByID(_ context.Context, _, id uuid.UUID) (*Subject, error) {
+	if f.down {
+		return nil, errors.New("the database is away")
+	}
+	if f.subject != nil && id == f.subject.SessionID {
+		return f.subject, nil
+	}
+	return nil, ErrNoSession
+}
+
+func (f fakeSessions) End(_ context.Context, _, id uuid.UUID) error {
+	f.ended[id] = true
+	return nil
+}
+
+// fakePeople lets everyone in but the subject refused.
+type fakePeople struct{}
+
+var refused = uuid.New()
+
+func (fakePeople) Person(_ context.Context, _, subjectID uuid.UUID, _ string) (*auth_oauth.Person, error) {
+	if subjectID == refused {
+		return nil, auth_oauth.ErrAccessDenied
+	}
+	return &auth_oauth.Person{Username: "alice"}, nil
 }
 
 func authzServer(t *testing.T, sessions SessionResolver) *echo.Echo {
 	t.Helper()
-	signer, err := auth_oauth.NewSigner("", "test")
+	signer, err := auth_oauth.NewSigner("")
 	if err != nil {
 		t.Fatalf("signer: %v", err)
 	}
-	svc := auth_oauth.NewService(authCodeClientStore{}, newMemCodes(), signer,
+	svc := auth_oauth.NewService(authCodeClientStore{}, newMemCodes(), fakePeople{}, signer,
 		"http://localhost:8100", time.Hour, time.Minute)
 	e := echo.New()
 	RegisterRoutes(e.Group(""), Deps{
@@ -116,7 +146,7 @@ func authorizeURL() string {
 
 func TestAuthorizeRedirectsToClientWithCode(t *testing.T) {
 	subjID := uuid.New()
-	e := authzServer(t, fakeSessions{token: "good", subject: &Subject{ID: subjID, Username: "alice"}})
+	e := authzServer(t, fakeSessions{token: "good", subject: &Subject{ID: subjID}})
 
 	req := httptest.NewRequest(http.MethodGet, authorizeURL(), nil)
 	req.AddCookie(&http.Cookie{Name: DefaultCookieName, Value: "good"})
@@ -138,6 +168,22 @@ func TestAuthorizeRedirectsToClientWithCode(t *testing.T) {
 	}
 	if loc.Query().Get("state") != "xyz" {
 		t.Errorf("state = %q, want xyz", loc.Query().Get("state"))
+	}
+}
+
+func TestAuthorizeSendsARefusedPersonBackWithAccessDenied(t *testing.T) {
+	e := authzServer(t, fakeSessions{token: "good", subject: &Subject{ID: refused}})
+	req := httptest.NewRequest(http.MethodGet, authorizeURL(), nil)
+	req.AddCookie(&http.Cookie{Name: DefaultCookieName, Value: "good"})
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil || loc.Host != "app.example" {
+		t.Fatalf("Location = %q, want the client", rec.Header().Get("Location"))
+	}
+	if q := loc.Query(); q.Get("error") != "access_denied" || q.Get("code") != "" {
+		t.Fatalf("redirect = %s, want access_denied and no code", loc)
 	}
 }
 

@@ -62,8 +62,8 @@ This engine does **not**:
 
 - read or parse the connector's report, or write to the lake,
 - wait for the connector — dispatch returns as soon as the task is out,
-- enforce scheduling — that belongs to an orchestrator pipeline
-  cartridge that calls `Fetch` on a schedule.
+- enforce scheduling — that belongs to a workflow with a
+  `schedule` trigger.
 
 ## REST surface
 

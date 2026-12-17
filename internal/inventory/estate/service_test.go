@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -28,6 +29,7 @@ type memRepo struct {
 	aliases   map[string]string
 	presence  []*Presence
 	packages  map[string][]*Package
+	labels    map[string]map[string]string
 	waiting   map[[3]string]*Waiting
 	landed    map[uuid.UUID]*Landed
 	readTo    time.Time
@@ -41,6 +43,7 @@ func newMemRepo() *memRepo {
 		relations: map[[3]string]*Relation{},
 		aliases:   map[string]string{},
 		packages:  map[string][]*Package{},
+		labels:    map[string]map[string]string{},
 		waiting:   map[[3]string]*Waiting{},
 		landed:    map[uuid.UUID]*Landed{},
 		stamp:     time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC),
@@ -75,9 +78,19 @@ func (r *memRepo) Found(_ context.Context, _ bun.IDB, kinds []string) ([]*Object
 	ids := []string{}
 	for id, o := range r.objects {
 		for _, k := range kinds {
-			if o.Kind == k && !o.Gone {
+			if o.Kind == k && !o.Gone && o.ExpectedBy == "" {
 				ids = append(ids, id)
 			}
+		}
+	}
+	return r.Objects(context.Background(), nil, ids)
+}
+
+func (r *memRepo) Expected(_ context.Context, _ bun.IDB) ([]*Object, error) {
+	ids := []string{}
+	for id, o := range r.objects {
+		if o.ExpectedBy != "" && !o.Gone {
+			ids = append(ids, id)
 		}
 	}
 	return r.Objects(context.Background(), nil, ids)
@@ -278,6 +291,33 @@ func (r *memRepo) ImagePackages(_ context.Context, _ bun.IDB, images []string) (
 		}
 	}
 	return out, nil
+}
+
+func (r *memRepo) Labels(_ context.Context, _ bun.IDB, ids []string) (map[string]map[string]string, error) {
+	out := map[string]map[string]string{}
+	for _, id := range ids {
+		if len(r.labels[id]) > 0 {
+			out[id] = maps.Clone(r.labels[id])
+		}
+	}
+	return out, nil
+}
+
+func (r *memRepo) SaveLabels(_ context.Context, _ bun.IDB, labels []*Label) error {
+	for _, l := range labels {
+		if r.labels[l.ObjectID] == nil {
+			r.labels[l.ObjectID] = map[string]string{}
+		}
+		r.labels[l.ObjectID][l.Key] = l.Value
+	}
+	return nil
+}
+
+func (r *memRepo) DeleteLabels(_ context.Context, _ bun.IDB, labels []*Label) error {
+	for _, l := range labels {
+		delete(r.labels[l.ObjectID], l.Key)
+	}
+	return nil
 }
 
 func (r *memRepo) Wait(_ context.Context, _ bun.IDB, relations []*Waiting) error {
@@ -681,7 +721,7 @@ func TestChangesRouteReadsThePagesOfTheFeed(t *testing.T) {
 	w := newWorld(t)
 	w.land(linuxReport, vsphereReport)
 	e := echo.New()
-	RegisterRoutes(e.Group(""), w.svc, linkedTo{})
+	RegisterRoutes(e.Group(""), w.svc, linkedTo{}, fromAtlas)
 	get := func(query string) (int, ChangesWire) {
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/estate/changes"+query, nil))
@@ -805,6 +845,9 @@ func TestADeviceTheSameConnectorWalksIsTheOneItsSweepFound(t *testing.T) {
 	if _, err := w.svc.Give(context.Background(), []string{"snmpv3:80001f88"}, &site, "anna"); err != nil {
 		t.Fatalf("give: %v", err)
 	}
+	if _, err := w.svc.Relabel(context.Background(), []string{"snmpv3:80001f88"}, Relabeling{Set: map[string]string{"team": "net"}}); err != nil {
+		t.Fatalf("relabel: %v", err)
+	}
 
 	w.landBy("edge", routerWalked)
 
@@ -814,6 +857,9 @@ func TestADeviceTheSameConnectorWalksIsTheOneItsSweepFound(t *testing.T) {
 	device := w.repo.objects["junos:JN1:device"]
 	if device.Site == nil || *device.Site != "DC1" || device.Attrs["maker"] != "Huawei" {
 		t.Errorf("walked device = %+v, want it with the site and what the sweep said", device)
+	}
+	if got := w.changes()["junos:JN1:device"].Labels["team"]; got != "net" {
+		t.Errorf("walked device's team = %q, want the label the found one bore", got)
 	}
 	if got := discoveredIDs(t, w, linkedTo{}); len(got) != 0 {
 		t.Errorf("discovered = %v, want nothing: the device is walked", got)

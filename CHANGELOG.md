@@ -9,6 +9,68 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+#### Access by rules, carried out
+
+- `engines/access_plan`: compares the accounts a principal is to have by the cartridges' rules with those it has, and writes the difference down as a plan: what to create, block, unblock or delete, by which rule, and on what day. Action `access_plan.plan`.
+- `engines/access_apply`: carries a plan out through the connectors. It looks into the system before and after each change, drops what is no longer wanted, and goes on past an item that fails. Actions `access_apply.run` and `access_apply.due`.
+- `inventory/access_plans`: `GET /access-plans`, `GET /access-plans/{id}`, `POST /access-plans/{id}/approval`. A plan that blocks or deletes anything is not carried out until a person approved it. Events `access.plan.approved`, `.done`, `.failed`.
+- Rules that give access: a cartridge's policy with `"gives": "access"`. What it gives may start and end on a day, and may be an account kept and blocked. Initiatives have `state`, and the kinds `birthright` and `grace`.
+- `GET /principals?employment_id=`.
+- Migration `20261217100000_access_plans`.
+
+#### What a run saw, and how urgent it is
+
+- `finding_sightings` keeps which findings each assessment run saw, new and known alike. `GET /findings?seen_in_run_id=` asks by it, in place of `last_seen_run_id`, and the compliance projections of a run no longer lose findings a later run saw again. Migration `20261217110000_finding_sightings`.
+- `finding.priority_factors` of a policy's manifest: the points a rule adds to the priority of its findings. The engine knows no kind of finding by name.
+- `POST /inventory/import` always brings every record to its tables. Sending a file again after a failure used to do nothing: the lake already knew the records.
+- Letters are signed "Aurelion" unless `mail.from_name` says otherwise.
+
+#### Workflows
+
+- `internal/core/workflows`: runs processes written as files of the cartridges (`<cartridge>/workflows/*.yaml`). A step calls an action or waits for an event or a person's decision; `next` leads to the steps after it, always, by `if` or by `else`, and branches run side by side. A run starts by hand, by a schedule or by an event. The contract is the package's `README.md`.
+- `/workflows`, `/workflow-runs`, `/workflow-steps`, `/workflow-workers` and `/workflow-actions` under `/api/v0`; `GET /.well-known/workflow-schema.json`, the JSON Schema of a file with the args of every action there is.
+- A file that does not read is listed with why (`problem`), and the others work.
+- Products carry out their own steps over HTTP: a product declares its actions (`PUT /workflow-actions/{product}`), asks for work (`POST /workflow-steps/claim`), says it is still at it and answers (`/heartbeat`, `/result`), and tells its events (`POST /workflow-events`). The backplane never calls a product.
+- `cause` on `POST /workflows/{name}/runs` names the occasion: said again, it starts nothing and answers with the run it started.
+- A run's end is the event `workflow.run.completed`, `.failed` or `.cancelled`, written in the transaction that ends the run and told once the broker takes it. Another workflow may start by it; a chain ends at sixteen.
+- Actions: `http.request` calls an outside service, `mail.send` writes a letter, `incidents.keep`, `.move` and `.update` keep incidents by a key, `labels.set` and `.remove` label objects of the estate.
+- Settings `workflows.secrets`: what a file names as `${secrets.X}` in the args of `http.request`. The worker fills them in just before the call; runs and answers hold the name.
+- `cmd/worker` needs the `mail`, `itsm` and `workflows` settings too.
+- Migration `20261216230000_workflows`: tables `workflow_actions`, `workflow_runs`, `workflow_steps`, `workflow_fires`, `workflow_workers`, `workflow_outbox`. It drops the tables of the pipelines with the runs in them.
+
+#### Incidents
+
+- `inventory/incidents`: the incidents of every product, each with the product that opened it, its stages, team, assignee, the objects it touches and its whole history. `/incidents`, `/incident-stages`, `/incident-people`, `/incident-teams`.
+- An incident a workflow keeps goes by a key: `PUT /incidents/keyed` opens, updates or closes it by what is wrong now.
+- `platform/itsm`: Jira Service Management, ServiceNow and BMC Helix ITSM keep the incidents in place of the backplane when the secret `itsm` names one; the backplane keeps copies and syncs them every 10 minutes.
+- Migration `20261216200000_incidents`.
+
+#### What products expect to be there
+
+- `PUT /estate/expected`: a product says all it expects and no report has brought, such as the VMs of a plan. Each waits in the estate under an id `expected:…`, takes labels and a site like any object, and is told in the feed with `expected`, who expects it and since when. Once a report brings one of its name, what it was given passes to that one.
+- The feed tells an object taken out as `"object": null`.
+- Migration `20261216220000_estate_expected`.
+
+#### Labels on the estate
+
+- Labels people and products put on objects of the estate are the backplane's: `PATCH /estate/labels` sets and removes them on many objects at once and answers which changed. The feed tells them with each object (`labels`), so every product sees the same ones; a found device's pass to the one it turns out to be.
+- Migration `20261216210000_estate_labels`.
+
+#### People, their roles in products, and teams
+
+- `inventory/directory_users` gets a service and a write API: `POST /directory-users`, `GET`/`PATCH /directory-users/{id}`, and search, team, product and status filters on the list. A person signs in with a username or an email, whatever its case.
+- A person has one role in each product (`PUT`/`DELETE /directory-users/{id}/roles/{client_id}`). A product declares its roles in its client cartridge (`roles:`), and one that does lets in only people given one of them: `/authorize` answers `access_denied` to the rest.
+- The id_token carries `role`, and `email` and `name` with the `email` and `profile` scopes.
+- `GET /sign-ins/{sid}` on pdp: a product asks, with its own client secret, who the person behind a session (`sid` of the id_token) is now; `404` once they are signed out, suspended or without a role in it. `DELETE` signs them out of the platform.
+- `/token` reads `client_secret_basic` credentials form-encoded, as RFC 6749 §2.3.1 has them.
+- The `kid` of pdp's signing key is the key's thumbprint; `oauth.signing_key_id` is gone.
+- A session asked to be kept signed in has no idle limit.
+- A sign-in link carries on to the page the person was going to (`return_to`).
+- `GET /session` names the session (`sid`).
+- `inventory/teams`: teams shared by every product, `/teams`.
+- `admin user set` takes `--role <product>=<role>` and lets a suspended user back in.
+- Migration `20261216100000_people_teams`.
+
 - `GET /.well-known/oauth-protected-resource` (RFC 9728): the backplane's address and the issuer its tokens come from (`oauth.issuer`); a 401's `WWW-Authenticate` carries `resource_metadata` pointing at it.
 - `cmd/admin`: `admin user set <username>` gives a user of the platform tenant the password read from standard input, creating the user when absent and making it active.
 - `auth_oauth.Verifier` and `RequireToken`: check a token pdp issued against its public keys (`oauth.jwks_url`, fetched in the background) and the scope a request needs.
@@ -94,6 +156,17 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking — a cartridge's place says what it is.** Under the cartridges root stand `shared/` (for every customer) and `clients/<customer>/` (for one), each with the shelves `platform`, `products`, `apps`, `checks` and `frameworks`. An id is the place joined by dots: `checks.identity`, `products.lens`, `acme.checks.identity`. `GET /cartridges` tells `customer`, `kind` and `name` too. A folder off the shelves is an error.
+- **Breaking** — an OAuth client is `client.yaml` of a cartridge, or `<name>.client.yaml`; an application is a cartridge of its own: `GET /cartridges/:id/app` and `POST /cartridges/:id/app/descriptor` replace `/cartridges/:id/apps/:app_id…`. A customer's cartridge of an application stands in for the shared one.
+- Rules are named after their cartridge: `identity.access_risk.orphaned_access`, `credentials.…`, `consents.…`, `workloads.…`, `data_quality.…`. `workload_unowned` is among `workloads`.
+- The policies of a cartridge that is gone leave the catalogue; they used to stay active.
+- A workflow belongs to the product whose cartridge it came in, a customer's cartridge of that product included.
+- Client import writes `clients/<customer>/apps/<client>/client.yaml`; its report says `customer` in place of `bundle`.
+- **Breaking — cartridges carry workflows.** Files move from `<cartridge>/pipelines/` to `<cartridge>/workflows/` and begin with `workflow:`; steps lead on by `next` in place of `requires`. `GET /cartridges/:id/pipelines` is `GET /cartridges/:id/workflows`, and `pipeline_count` of a cartridge is `workflow_count`.
+- **Breaking — setting `rabbitmq.matcher_queue` is `rabbitmq.workflows_queue`** (default `au.workflows`). The queue `au.orchestrator.matcher` is not read any more: delete it on the broker.
+- `AURELION_WORKER_TAGS` are the worker's labels: a step with `worker: <label>` goes only to a worker that has it.
+- A suspended person gets no session whichever way they sign in: a sign-in link and a passkey no longer let them in.
+- Another email, another password and being suspended end every session the person has.
 - `auth_oauth`: a redirect URI registered on a loopback address (`http://127.0.0.1/...`, `http://[::1]/...`) matches with any port, everything else unchanged (RFC 8252 §7.3), so a program on the person's machine can sign in through the browser.
 - **Breaking — `/api/v0` needs a token.** Every call carries a bearer token from pdp: `backplane:read` for GET and HEAD, `backplane:write` for the rest. Without one the answer is 401, without the scope 403. `/healthz` and `/.well-known/pipeline-schema.json` stay open. New setting `oauth.jwks_url` (default `http://localhost:8100/jwks.json`).
 - `cmd/pdp`: the package doc, start banner and README describe what pdp serves — AuthZen with cedar, sign-in, the OAuth server — and the keys it takes from the settings.
@@ -115,6 +188,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- **Breaking — the pipeline orchestrator**: `internal/core/orchestrator`, `internal/core/pipelines`, `internal/inventory/pipelines`, the routes `/pipelines`, `/pipelines/runs`, `/actions` and `/workers`, `/.well-known/pipeline-schema.json`, the events `pipeline.run.*` and `pipeline.step.*`, and the tables `pipelines`, `pipeline_runs`, `step_runs`, `pipeline_event_waiters` and `worker_slots`. Workflows take its place; its runs are not carried over.
 - **Breaking — the unsigned command transport.** `connectors.RPCClient`, `InvokeRequest` / `InvokeResult`, `ErrRPCStatus`, `LakeReader`, the generic `core/rabbitmq.RPCClient`, and the settings `connector_commands_exchange` / `connector_responses_exchange`. Nothing in the backplane called it; a connector is reached through `connectors/tasks`.
 - The unsigned `connector.registered` / `connector.heartbeat` messages, `RegistrationMessage`, `Service.RegisterFromMessage`, `Service.CleanupStale` and `RunRegistrationConsumer`. Connectors built from `aurelion-connector-templates` no longer come online until they speak the signed protocol.
 

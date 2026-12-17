@@ -28,11 +28,12 @@ the run in place — it's the audit ledger.
 
 ## Trigger paths
 
-- Manual trigger → `POST /api/v0/assessments` (sync API entry)
-- Worker pipeline `policy_assessment` → schedule / matcher
-- Cartridge-driven schedule via the orchestrator beat
+The workflow `policy_assessment` (cartridge `platform`) starts a run:
 
-All three converge on the same `assess` action under
+- on its schedule;
+- by hand → `POST /api/v0/workflows/policy_assessment/runs`.
+
+Both come to the same `assess` action under
 `engines/policy_assessment/actions/assess/`.
 
 ## What this package does NOT do

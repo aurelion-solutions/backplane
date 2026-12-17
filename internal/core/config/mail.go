@@ -67,7 +67,7 @@ func DefaultMail() Mail {
 		Profiles: map[string]MailProfile{
 			"dev-file": {
 				Backend:   "file",
-				FromName:  "Aurelion Glyph",
+				FromName:  "Aurelion",
 				FromEmail: "no-reply@glyph.local",
 			},
 		},

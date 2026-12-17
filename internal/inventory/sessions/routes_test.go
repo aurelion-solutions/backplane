@@ -28,6 +28,9 @@ func (f fakeRepo) GetByID(context.Context, bun.IDB, uuid.UUID, uuid.UUID) (*Sess
 }
 func (f fakeRepo) Touch(context.Context, bun.IDB, uuid.UUID, time.Time) error  { return nil }
 func (f fakeRepo) Revoke(context.Context, bun.IDB, uuid.UUID, time.Time) error { return nil }
+func (f fakeRepo) RevokeBySubject(context.Context, bun.IDB, uuid.UUID, uuid.UUID, time.Time) error {
+	return nil
+}
 func (f fakeRepo) ListActiveBySubject(context.Context, bun.IDB, uuid.UUID, uuid.UUID, time.Time) ([]*Session, error) {
 	return nil, nil
 }

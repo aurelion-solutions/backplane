@@ -6,13 +6,13 @@ via the secret manager, wire infra, then start its loop.
 
 | Binary | Role |
 |---|---|
-| [`backplane`](backplane/) | HTTP API + composition root for inventory, orchestrator (beat, matcher), and the cartridge sync loops. |
-| [`worker`](worker/) | Orchestrator runner — claims pending pipeline runs and executes step actions. |
+| [`backplane`](backplane/) | HTTP API + composition root for inventory, workflows (what starts a run and moves it on), and the cartridge sync loops. |
+| [`worker`](worker/) | Carries out the steps of workflows that call the backplane's own actions. |
 | [`ingester`](ingester/) | Lake-stream worker — consumes `au.ingest`, anti-joins, writes the lake. |
 | [`pdp`](pdp/) | Policy Decision Point — AuthZ / AuthN request/response host. |
 | [`inference-gateway`](inference-gateway/) | The single network entry point for LLM inference — callers stream through it; a GPU worker pool slots in behind the same contract later. |
 | [`migrate`](migrate/) | One-shot Bun migration runner (`init` / `up` / `down` / `status`). |
-| [`admin`](admin/) | Operator tool: `user set <username>` gives a platform user the password from standard input, creating the user when absent — the first administrator, or a locked-out one. |
+| [`admin`](admin/) | Operator tool: `user set <username>` gives a platform user the password from standard input and, with `--role <product>=<role>`, a role in a product, creating the user when absent — the first administrator, or a locked-out one. |
 | [`log-siem-transmitter`](log-siem-transmitter/) | Bridges `au.logs` to a SIEM sink. |
 | [`log-dev-projector`](log-dev-projector/) | Dev-only in-memory log buffer with an HTTP view. |
 

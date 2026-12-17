@@ -4,7 +4,7 @@
 
 package employee
 
-import "github.com/aurelion-solutions/backplane/internal/core/orchestrator/registry"
+import "github.com/aurelion-solutions/backplane/internal/core/workflows/registry"
 
 // Register hooks the inventory_normalize.employee action into r.
 //

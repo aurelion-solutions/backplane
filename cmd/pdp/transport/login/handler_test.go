@@ -34,9 +34,14 @@ func (f fakeUsers) Lookup(_ context.Context, _ uuid.UUID, username string) (*aut
 
 type fakeSessions struct {
 	rows map[uuid.UUID]*auth_session.Session
+	// refuse is what Create answers instead of keeping the session.
+	refuse error
 }
 
 func (f *fakeSessions) Create(_ context.Context, s *auth_session.Session) error {
+	if f.refuse != nil {
+		return f.refuse
+	}
 	cp := *s
 	f.rows[s.ID] = &cp
 	return nil
@@ -93,6 +98,11 @@ func newServer(t *testing.T) *echo.Echo {
 
 func newServerWithRecorder(t *testing.T) (*echo.Echo, *fakeRecorder) {
 	t.Helper()
+	return newServerWithSessions(t, &fakeSessions{rows: map[uuid.UUID]*auth_session.Session{}})
+}
+
+func newServerWithSessions(t *testing.T, store *fakeSessions) (*echo.Echo, *fakeRecorder) {
+	t.Helper()
 	hash, err := auth_password.HashPassword("glyph-demo-password")
 	if err != nil {
 		t.Fatalf("hash: %v", err)
@@ -107,7 +117,7 @@ func newServerWithRecorder(t *testing.T) (*echo.Echo, *fakeRecorder) {
 		Status:       auth_password.StatusActive,
 	}}, nil, nil)
 	sess := auth_session.NewService(auth_session.Deps{
-		Store: &fakeSessions{rows: map[uuid.UUID]*auth_session.Session{}},
+		Store: store,
 		Config: func() auth_session.Config {
 			return auth_session.Config{
 				IdleTimeout:     30 * time.Minute,
@@ -146,6 +156,17 @@ func get(e *echo.Echo, path string, cookies []*http.Cookie) *httptest.ResponseRe
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestLogin_ASuspendedPersonGetsNoSessionWhateverTheyProved(t *testing.T) {
+	e, log := newServerWithSessions(t, &fakeSessions{refuse: auth_session.ErrSubjectRefused})
+	rec := post(e, "/login", `{"username":"alex.rivera","password":"glyph-demo-password"}`, nil)
+	if rec.Code != http.StatusUnauthorized || len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("status = %d, cookies = %v; want 401 and none", rec.Code, rec.Result().Cookies())
+	}
+	if len(log.records) != 1 || log.records[0].Outcome != OutcomeFailed {
+		t.Fatalf("sign-in log = %+v, want one failed attempt", log.records)
+	}
 }
 
 func TestLogin_SetsCookieAndWhoami(t *testing.T) {

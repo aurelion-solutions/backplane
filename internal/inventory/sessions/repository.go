@@ -33,6 +33,8 @@ type Repository interface {
 	Touch(ctx context.Context, db bun.IDB, id uuid.UUID, lastSeen time.Time) error
 	// Revoke marks a session dead.
 	Revoke(ctx context.Context, db bun.IDB, id uuid.UUID, revokedAt time.Time) error
+	// RevokeBySubject marks every live session of a subject dead.
+	RevokeBySubject(ctx context.Context, db bun.IDB, tenantID, subjectID uuid.UUID, at time.Time) error
 	// ListActiveBySubject returns a subject's live sessions (not revoked,
 	// not past expires_at), newest first.
 	ListActiveBySubject(ctx context.Context, db bun.IDB, tenantID, subjectID uuid.UUID, now time.Time) ([]*Session, error)
@@ -102,6 +104,17 @@ func (r *repository) Revoke(ctx context.Context, db bun.IDB, id uuid.UUID, revok
 		Model((*Session)(nil)).
 		Set("revoked_at = ?", revokedAt).
 		Where("id = ?", id).
+		Where("revoked_at IS NULL").
+		Exec(ctx)
+	return err
+}
+
+func (r *repository) RevokeBySubject(ctx context.Context, db bun.IDB, tenantID, subjectID uuid.UUID, at time.Time) error {
+	_, err := db.NewUpdate().
+		Model((*Session)(nil)).
+		Set("revoked_at = ?", at).
+		Where("tenant_id = ?", tenantID).
+		Where("subject_id = ?", subjectID).
 		Where("revoked_at IS NULL").
 		Exec(ctx)
 	return err

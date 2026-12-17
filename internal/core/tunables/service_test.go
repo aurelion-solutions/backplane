@@ -45,7 +45,7 @@ func TestService_SeedsDefaults(t *testing.T) {
 
 func TestService_RefreshAppliesFragment(t *testing.T) {
 	src := &fakeSource{frags: map[string]cartridges.ConfigFragment{
-		"popular": {"session": {"idle_timeout": "45m"}},
+		"platform": {"session": {"idle_timeout": "45m"}},
 	}}
 	svc, err := NewService(testRegistry(t), src, nil)
 	if err != nil {
@@ -61,7 +61,7 @@ func TestService_RefreshAppliesFragment(t *testing.T) {
 
 func TestService_RefreshFailClosedKeepsPrevious(t *testing.T) {
 	src := &fakeSource{frags: map[string]cartridges.ConfigFragment{
-		"popular": {"session": {"idle_timeout": "45m"}},
+		"platform": {"session": {"idle_timeout": "45m"}},
 	}}
 	svc, err := NewService(testRegistry(t), src, nil)
 	if err != nil {

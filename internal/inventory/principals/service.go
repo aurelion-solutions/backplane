@@ -119,6 +119,12 @@ func (s *Service) GetByBody(ctx context.Context, kind shared.PrincipalKind, body
 	return s.repo.GetByBody(ctx, kind, bodyID)
 }
 
+// OfEmployment returns the principal of an employment; ErrNotFound when it
+// has none.
+func (s *Service) OfEmployment(ctx context.Context, employmentID uuid.UUID) (*Principal, error) {
+	return s.repo.GetByBody(ctx, shared.PrincipalKindEmployment, employmentID)
+}
+
 // List returns a paginated slice + total row count.
 func (s *Service) List(ctx context.Context, limit, offset int) ([]*Principal, int, error) {
 	return s.repo.List(ctx, limit, offset)

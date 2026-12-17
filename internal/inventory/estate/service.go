@@ -24,7 +24,7 @@ import (
 )
 
 // Service holds the estate's use cases: land what a connector brought,
-// give a site, read what changed.
+// give a site, label, read what changed.
 type Service struct {
 	repo Repository
 	// db is what reads go to; nil for a service that only lands.
@@ -98,6 +98,9 @@ type landing struct {
 	// nobody had.
 	brought map[string]bool
 	added   map[string]bool
+	// expected are the objects that still wait to be brought; nil until
+	// asked for.
+	expected map[string]*Object
 }
 
 // Land takes the reports of one task in, inside db, and records the
@@ -343,6 +346,9 @@ func (l *landing) part(ctx context.Context, given *Report, tally *Tally) (string
 		return "", err
 	}
 	if err := l.glue(ctx, l.connector, r, have); err != nil {
+		return "", err
+	}
+	if err := l.meetExpected(ctx, ids, have); err != nil {
 		return "", err
 	}
 
@@ -955,6 +961,10 @@ func (s *Service) Changes(ctx context.Context, since *int64, after string, limit
 	if err != nil {
 		return nil, "", err
 	}
+	labels, err := s.repo.Labels(ctx, s.db, ids)
+	if err != nil {
+		return nil, "", err
+	}
 	seenBy := map[string][]*Presence{}
 	for _, p := range stretches {
 		seenBy[p.ObjectID] = append(seenBy[p.ObjectID], p)
@@ -969,7 +979,7 @@ func (s *Service) Changes(ctx context.Context, since *int64, after string, limit
 	}
 	changes = make([]ChangeWire, 0, len(objects))
 	for _, o := range objects {
-		changes = append(changes, newChangeWire(o, outgoing[o.ID], has[o.ID], seenBy[o.ID]))
+		changes = append(changes, newChangeWire(o, labels[o.ID], outgoing[o.ID], has[o.ID], seenBy[o.ID]))
 	}
 	return changes, next, nil
 }

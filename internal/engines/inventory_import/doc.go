@@ -12,10 +12,10 @@
 //     data lake and persists the audit row. The MQ event is
 //     SUPPRESSED here — see SkipEvent on inventory_ingest.Request —
 //     because we are about to normalize synchronously and do not
-//     want the async pipeline racing against the same lake batch.
+//     want the async workflow racing against the same lake batch.
 //
 //  2. The matching inventory_normalize action is dispatched via
-//     the orchestrator registry with the freshly produced
+//     the action registry with the freshly produced
 //     batch_id + lake_ref. The whole call lives inside one bun
 //     transaction so a normalize failure rolls back every PG write
 //     that the action did.
@@ -23,7 +23,7 @@
 // A synchronous CSV import client targets this endpoint instead of the
 // underlying /ingest one — it wants determinism (one request, one
 // response, "X rows imported and normalized") more than it wants
-// the async pipeline's decoupling.
+// the async path's decoupling.
 //
 // What this package does NOT do:
 //

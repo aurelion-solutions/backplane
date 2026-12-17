@@ -26,9 +26,15 @@ type Request struct {
 	// `inventory.ingest.batch_received` MQ emit. Set when the caller
 	// is going to drive normalization itself in the same request
 	// (e.g. the synchronous inventory_import path) and does not
-	// want the async pipeline running in
+	// want the async workflow running in
 	// parallel against the same lake batch.
 	SkipEvent bool
+
+	// WriteUnchanged puts every record into the batch, also those the
+	// lake already holds as they are. Set when the caller normalizes the
+	// batch itself: the lake knowing a record does not mean its tables
+	// ever got it.
+	WriteUnchanged bool
 }
 
 // Validate checks envelope shape only. Per-record external_id check

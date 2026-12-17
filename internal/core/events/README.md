@@ -5,7 +5,7 @@ Domain-event delivery layer. One `Sink` interface, one canonical
 
 This is **not** process logging (`core/logger`) and **not** audit
 logs (`platform/siem`). An Envelope is a statement of fact the rest
-of the system reacts to — "an account changed", "a pipeline run
+of the system reacts to — "an account changed", "a workflow run
 completed", "an initiative was tombstoned".
 
 ## Pieces

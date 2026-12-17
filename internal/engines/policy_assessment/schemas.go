@@ -14,7 +14,7 @@ import "time"
 // is the raw direct-owner reference — a single un-resolved owner ref
 // with no lineage. They are DISTINCT views, not duplicates.
 //
-// The ispm-workload-posture cartridge reads ONLY `input.subject` (never
+// The checks.workloads cartridge reads ONLY `input.subject` (never
 // `input.principal.owner`). Any future rule author MUST NOT confuse
 // these two representations.
 type SubjectFacts struct {
@@ -41,9 +41,6 @@ type OwnershipFacts struct {
 //   - generative rules (birthright, leaver, grace) → Decision nil,
 //     ProjectedFacts non-empty;
 //   - hybrid (rare) → both populated.
-//
-// Mirrors the kernel `RuleResult` (see kernel
-// `engines/policy_assessment/schemas.py` + `RULE_CONTRACT.md`).
 type RuleResult struct {
 	Decision       *Decision       `json:"decision,omitempty"`
 	ProjectedFacts []ProjectedFact `json:"projected_facts,omitempty"`
@@ -108,8 +105,7 @@ type Reason struct {
 // Signals is intentionally polymorphic — each entry is either a plain
 // string marker ("orphaned_account_recent_login") or a structured
 // finding object (`{"kind": "sod_conflict", ...}`). Consumers (UI,
-// findings) interpret the dict shape via its `kind` field. Mirrors the
-// kernel `Signal = str | dict[str, Any]` union.
+// findings) interpret the dict shape via its `kind` field.
 type Decision struct {
 	Effect    string   `json:"effect,omitempty"`
 	RiskLevel string   `json:"risk_level,omitempty"`

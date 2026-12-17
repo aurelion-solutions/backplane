@@ -1,6 +1,6 @@
 # policy_assessment.assess
 
-The orchestrator-registerable unit of work behind a scan run. One
+The workflow action behind a scan run. One
 invocation walks the configured account population through every
 applicable policy and writes findings, gated by the deduplication
 hash.

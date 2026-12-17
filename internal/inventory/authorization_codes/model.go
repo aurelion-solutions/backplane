@@ -18,7 +18,7 @@ import (
 // cannot be exchanged. The PKCE challenge (CodeChallenge +
 // CodeChallengeMethod) is bound at /authorize and verified at /token;
 // RedirectURI and ClientID are pinned so the exchange must present the
-// same pair. SubjectID is the directory user the human authenticated as.
+// same pair. SubjectID is the directory user the human authenticated as, SessionID the SSO session they came with.
 //
 // Rows are single-use and short-lived (~60s); ExpiresAt is the ceiling and
 // Consume deletes on read. No revoked/used column — deletion is the
@@ -32,7 +32,7 @@ type AuthorizationCode struct {
 	ClientID            string    `bun:"client_id,notnull"`
 	RedirectURI         string    `bun:"redirect_uri,notnull"`
 	SubjectID           uuid.UUID `bun:"subject_id,type:uuid,notnull"`
-	SubjectUsername     string    `bun:"subject_username,notnull"`
+	SessionID           uuid.UUID `bun:"session_id,type:uuid,notnull"`
 	Scope               string    `bun:"scope,notnull"`
 	CodeChallenge       string    `bun:"code_challenge,notnull"`
 	CodeChallengeMethod string    `bun:"code_challenge_method,notnull"`

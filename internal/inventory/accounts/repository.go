@@ -14,8 +14,8 @@ import (
 // Repository is the persistence boundary for Account aggregates.
 //
 // Upsert runs against the supplied bun.IDB — caller controls the
-// transaction. This lets pipeline actions piggy-back on the
-// orchestrator's per-step Tx without managing one of their own.
+// transaction. This lets workflow actions piggy-back on the
+// step's Tx without managing one of their own.
 //
 // Each of the three state columns has a dedicated setter
 // (SetDesiredState, SetValidatedState, SetEffectiveState). Upsert
@@ -36,7 +36,9 @@ type Repository interface {
 	List(ctx context.Context, tx bun.IDB, f ListFilter) ([]*Account, int, error)
 }
 
-// ListFilter narrows what List returns. Zero value lists every row.
+// ListFilter narrows what List returns. Zero value lists every account
+// there is; one the backplane deleted is listed only by its state,
+// EffectiveState "not_exist".
 //
 // ApplicationID restricts to one application. ActiveOnly drops
 // inactive rows (legacy is_active boolean). DesiredState /
@@ -162,6 +164,9 @@ func setStateColumn(ctx context.Context, tx bun.IDB, id uuid.UUID, column, state
 func (r *BunRepository) List(ctx context.Context, tx bun.IDB, f ListFilter) ([]*Account, int, error) {
 	out := []*Account{}
 	q := tx.NewSelect().Model(&out)
+	if f.EffectiveState == "" && !f.NeedsApply {
+		q = q.Where("effective_state <> ?", StateNotExist)
+	}
 	if f.ApplicationID != nil {
 		q = q.Where("application_id = ?", *f.ApplicationID)
 	}

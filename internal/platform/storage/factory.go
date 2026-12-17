@@ -13,8 +13,7 @@ import (
 // Constructor builds a Storage. Provider registrations supply one.
 type Constructor func() (Storage, error)
 
-// Factory is a registry of named Storage constructors. Mirrors
-// kernel's DataLakeStorageFactory.
+// Factory is a registry of named Storage constructors.
 //
 // Safe for concurrent use.
 type Factory struct {
