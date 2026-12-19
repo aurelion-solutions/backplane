@@ -41,6 +41,7 @@ type StepView struct {
 	Workflow   string         `json:"workflow,omitempty"`
 	Name       string         `json:"name"`
 	Place      int            `json:"place"`
+	Item       *int           `json:"item,omitempty"`
 	Status     string         `json:"status"`
 	Action     string         `json:"action"`
 	Owner      string         `json:"owner"`
@@ -95,6 +96,9 @@ type ActionView struct {
 	ResultSchema map[string]any `json:"result_schema"`
 	Repeatable   bool           `json:"repeatable"`
 	Secrets      bool           `json:"secrets"`
+	// Opens names the args that name a module: the worker is given the
+	// module in their place.
+	Opens []string `json:"opens,omitempty"`
 }
 
 // WorkerView is a worker.
@@ -182,7 +186,7 @@ func brief(r *Run) *RunBrief {
 
 func stepView(s *StepRun) StepView {
 	return StepView{
-		ID: s.ID, Run: s.RunID, Workflow: s.Workflow, Name: s.Name, Place: s.Place, Status: s.Status,
+		ID: s.ID, Run: s.RunID, Workflow: s.Workflow, Name: s.Name, Place: s.Place, Item: s.Item, Status: s.Status,
 		Action: s.Action, Owner: s.Owner, Args: s.Args, Event: s.Event, Result: s.Result, Error: s.Error, Label: s.Label,
 		Attempt: s.Attempt, TakenBy: s.TakenBy, TakenAt: s.TakenAt, Deadline: s.Deadline,
 		StartedAt: s.StartedAt, FinishedAt: s.FinishedAt,

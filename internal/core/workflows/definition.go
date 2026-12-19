@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ import (
 const (
 	StepCall = "call"
 	StepWait = "wait_for_event"
+	StepEach = "for_each"
 )
 
 // Sorts of a trigger.
@@ -44,6 +46,12 @@ const (
 	// stepTimeout is how long the answer of a step with no timeout of its
 	// own is waited for.
 	stepTimeout = time.Hour
+	// atOnce is how many items of a for_each are under way together when it
+	// does not say; maxAtOnce the most it may say; maxItems the longest list
+	// it goes through.
+	atOnce    = 4
+	maxAtOnce = 32
+	maxItems  = 1000
 	// scheduledAt is the arg a schedule hands a run the moment it was due
 	// in, when the workflow takes it.
 	scheduledAt = "_scheduled_at"
@@ -69,6 +77,8 @@ type Definition struct {
 	ArgNames []string  `json:"arg_names"`
 	Triggers []Trigger `json:"triggers"`
 	Steps    []Step    `json:"steps"`
+	// KeepRuns says its runs are never cleared away, however old.
+	KeepRuns bool `json:"keep_runs,omitempty"`
 }
 
 // Trigger starts a run by itself.
@@ -95,6 +105,12 @@ type Step struct {
 	// Of a wait.
 	Event string         `json:"event,omitempty"`
 	Match map[string]any `json:"match,omitempty"`
+	// Of a for_each: the list, a template; how many of its items are under
+	// way together; and the steps done for each item, one after another as
+	// their ways say, ${item} being the item.
+	Items  any    `json:"items,omitempty"`
+	AtOnce int    `json:"at_once,omitempty"`
+	Steps  []Step `json:"steps,omitempty"`
 
 	OnError        string `json:"on_error"`
 	Next           []Way  `json:"next"`
@@ -119,12 +135,34 @@ func (s Step) action() string {
 }
 
 func (d *Definition) step(name string) *Step {
-	for i := range d.Steps {
-		if d.Steps[i].Name == name {
-			return &d.Steps[i]
+	for _, s := range d.all() {
+		if s.Name == name {
+			return s
 		}
 	}
 	return nil
+}
+
+// all are its steps, those of a for_each right after it.
+func (d *Definition) all() []*Step {
+	out := []*Step{}
+	for i := range d.Steps {
+		out = append(out, &d.Steps[i])
+		for j := range d.Steps[i].Steps {
+			out = append(out, &d.Steps[i].Steps[j])
+		}
+	}
+	return out
+}
+
+// place is where a step stands among all of them, from 0.
+func (d *Definition) place(name string) int {
+	for i, s := range d.all() {
+		if s.Name == name {
+			return i
+		}
+	}
+	return -1
 }
 
 func (d *Definition) schedule() *Trigger {
@@ -148,6 +186,7 @@ type fileOf struct {
 		Args          map[string]any    `json:"args"`
 		Triggers      []json.RawMessage `json:"triggers"`
 		Steps         []json.RawMessage `json:"steps"`
+		KeepRuns      bool              `json:"keep_runs"`
 	} `json:"workflow"`
 }
 
@@ -175,6 +214,16 @@ type callStep struct {
 	Next    []any          `json:"next"`
 	Worker  string         `json:"worker"`
 	Timeout string         `json:"timeout"`
+}
+
+type eachStep struct {
+	Name    string            `json:"name"`
+	Type    string            `json:"type"`
+	Items   any               `json:"items"`
+	AtOnce  int               `json:"at_once"`
+	Steps   []json.RawMessage `json:"steps"`
+	OnError string            `json:"on_error"`
+	Next    []any             `json:"next"`
 }
 
 type waitStep struct {
@@ -235,9 +284,9 @@ func Parse(body []byte) (*Definition, error) {
 	case len(w.Steps) == 0:
 		return nil, bad("it has no steps")
 	}
-	d := &Definition{Name: w.Name, Version: w.Version, Args: w.Args, ArgNames: argNames(body), Triggers: []Trigger{}, Steps: []Step{}}
+	d := &Definition{Name: w.Name, Version: w.Version, Args: w.Args, ArgNames: argNames(body), Triggers: []Trigger{}, Steps: []Step{}, KeepRuns: w.KeepRuns}
 	for i, raw := range w.Steps {
-		s, err := readStep(raw)
+		s, err := readStep(raw, true)
 		if err != nil {
 			return nil, bad("step %d: %s", i+1, err)
 		}
@@ -264,11 +313,51 @@ func Parse(body []byte) (*Definition, error) {
 	return d, d.checkTriggers()
 }
 
-func readStep(raw json.RawMessage) (*Step, error) {
+// readStep reads a step; a for_each only where `outer` says it may stand.
+func readStep(raw json.RawMessage, outer bool) (*Step, error) {
 	s := &Step{OnError: onErrorFail, TimeoutSeconds: int64(stepTimeout / time.Second)}
 	var next []any
 	timeout := ""
 	switch kind := typeOf(raw); kind {
+	case StepEach:
+		if !outer {
+			return nil, fmt.Errorf("a for_each is not in another")
+		}
+		var e eachStep
+		if err := strictly(raw, &e); err != nil {
+			return nil, err
+		}
+		s.Name, s.Type, s.Items, s.AtOnce, next = e.Name, StepEach, e.Items, e.AtOnce, e.Next
+		s.TimeoutSeconds = 0
+		if e.OnError != "" {
+			s.OnError = e.OnError
+		}
+		if s.OnError != onErrorFail && s.OnError != onErrorContinue {
+			return nil, fmt.Errorf("on_error is fail or continue")
+		}
+		if list, ok := e.Items.(string); !ok || len(refsIn(list)) != 1 || templateRe.FindString(list) != list {
+			return nil, fmt.Errorf("items is one template, as \"${args.tests}\"")
+		}
+		if s.AtOnce == 0 {
+			s.AtOnce = atOnce
+		}
+		if s.AtOnce < 1 || s.AtOnce > maxAtOnce {
+			return nil, fmt.Errorf("at_once is from 1 to %d", maxAtOnce)
+		}
+		if len(e.Steps) == 0 {
+			return nil, fmt.Errorf("it has no steps to do for each")
+		}
+		s.Steps = []Step{}
+		for i, raw := range e.Steps {
+			inner, err := readStep(raw, false)
+			if err != nil {
+				return nil, fmt.Errorf("step %d of it: %w", i+1, err)
+			}
+			if inner.Type != StepCall {
+				return nil, fmt.Errorf("step %d of it: a step of a for_each calls an action", i+1)
+			}
+			s.Steps = append(s.Steps, *inner)
+		}
 	case "":
 		var c callStep
 		if err := strictly(raw, &c); err != nil {
@@ -311,7 +400,7 @@ func readStep(raw json.RawMessage) (*Step, error) {
 			s.Match = map[string]any{}
 		}
 	default:
-		return nil, fmt.Errorf("type is %s, or left out", StepWait)
+		return nil, fmt.Errorf("type is %s or %s, or left out", StepWait, StepEach)
 	}
 	if !stepRe.MatchString(s.Name) {
 		return nil, fmt.Errorf("name %q is not lowercase letters, digits and _", s.Name)
@@ -394,15 +483,26 @@ func (d *Definition) readTrigger(raw json.RawMessage) (*Trigger, error) {
 }
 
 func (d *Definition) checkSteps() error {
-	place := map[string]int{}
-	for i, s := range d.Steps {
-		if _, twice := place[s.Name]; twice {
+	seen := map[string]bool{}
+	for _, s := range d.all() {
+		if seen[s.Name] {
 			return bad("two steps are named %s", s.Name)
 		}
+		seen[s.Name] = true
+	}
+	return d.checkLevel(d.Steps, map[string]bool{}, false)
+}
+
+// checkLevel checks steps side by side — the workflow's, or those of a
+// for_each — `before` being what all of them may read: where each leads,
+// and what its templates read.
+func (d *Definition) checkLevel(steps []Step, before map[string]bool, inEach bool) error {
+	place := map[string]int{}
+	for i, s := range steps {
 		place[s.Name] = i
 	}
 	into := map[string][]string{}
-	for i, s := range d.Steps {
+	for i, s := range steps {
 		ifs, elses := 0, 0
 		seen := map[string]bool{}
 		for _, way := range s.Next {
@@ -428,28 +528,33 @@ func (d *Definition) checkSteps() error {
 	// The steps every way to a step goes through, itself among them: what
 	// the ways on from it may read the answers of.
 	through := map[string]map[string]bool{}
-	for _, s := range d.Steps {
-		before := map[string]bool{}
+	for _, s := range steps {
+		ran := maps.Clone(before)
 		for n, from := range into[s.Name] {
 			if n == 0 {
 				for name := range through[from] {
-					before[name] = true
+					ran[name] = true
 				}
 				continue
 			}
-			for name := range before {
-				if !through[from][name] {
-					delete(before, name)
+			for name := range ran {
+				if !through[from][name] && !before[name] {
+					delete(ran, name)
 				}
 			}
 		}
-		if err := d.readable([]any{s.Args, s.Match, s.Worker}, before); err != nil {
+		if err := d.readable([]any{s.Args, s.Match, s.Worker, s.Items}, ran, inEach); err != nil {
 			return bad("step %s: %s", s.Name, err)
 		}
-		before[s.Name] = true
-		through[s.Name] = before
+		if s.Type == StepEach {
+			if err := d.checkLevel(s.Steps, ran, true); err != nil {
+				return err
+			}
+		}
+		ran[s.Name] = true
+		through[s.Name] = ran
 		for _, way := range s.Next {
-			if err := d.readable(way.If, before); err != nil {
+			if err := d.readable(way.If, ran, inEach); err != nil {
 				return bad("step %s: next %s: %s", s.Name, way.To, err)
 			}
 		}
@@ -464,10 +569,13 @@ func (d *Definition) declares(arg string) bool {
 }
 
 // readable refuses a template that reads an arg the workflow does not
-// take, or a step that may not have run.
-func (d *Definition) readable(v any, ran map[string]bool) error {
+// take, a step that may not have run, or an item outside a for_each.
+func (d *Definition) readable(v any, ran map[string]bool, inEach bool) error {
 	for _, ref := range refsIn(v) {
 		parts := strings.Split(ref, ".")
+		if parts[0] == "item" && !inEach {
+			return fmt.Errorf("${%s} is read only in the steps of a for_each", ref)
+		}
 		if parts[0] == "args" && !d.declares(parts[1]) {
 			return fmt.Errorf("${%s} is not among the workflow's args", ref)
 		}
@@ -503,12 +611,12 @@ func (d *Definition) checkTriggers() error {
 // Check says what keeps the workflow from running with the actions there
 // are: one nobody has, a secret where it would not be filled in.
 func (d *Definition) Check(actions map[string]*Action) error {
-	for _, s := range d.Steps {
+	for _, s := range d.all() {
 		a := actions[s.action()]
 		if s.Type == StepCall && a == nil {
 			return fmt.Errorf("step %s: there is no action %s", s.Name, s.action())
 		}
-		reads := []any{s.Worker, s.Match}
+		reads := []any{s.Worker, s.Match, s.Items}
 		if a == nil || !a.Secrets {
 			reads = append(reads, s.Args)
 		}
@@ -525,7 +633,7 @@ func (d *Definition) Check(actions map[string]*Action) error {
 // Products are the products whose actions it calls.
 func (d *Definition) Products(actions map[string]*Action) []string {
 	out := []string{}
-	for _, s := range d.Steps {
+	for _, s := range d.all() {
 		if a := actions[s.action()]; a != nil && a.Owner != Own && !slices.Contains(out, a.Owner) {
 			out = append(out, a.Owner)
 		}

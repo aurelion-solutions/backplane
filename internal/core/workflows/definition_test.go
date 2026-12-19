@@ -89,6 +89,19 @@ func file(more string) string {
 
 const echoes = "    - { name: a, engine: noop, action: echo"
 
+func TestAWorkflowMaySayItsRunsAreKept(t *testing.T) {
+	steps := "  steps:\n" + echoes + " }\n"
+	for body, want := range map[string]bool{file("  keep_runs: true\n" + steps): true, file(steps): false} {
+		d, err := Parse([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.KeepRuns != want {
+			t.Errorf("kept %v, want %v, of\n%s", d.KeepRuns, want, body)
+		}
+	}
+}
+
 func TestAFileThatIsNoWorkflowIsRefusedWithWhy(t *testing.T) {
 	for _, tc := range []struct{ why, body string }{
 		{"has no workflow", "{}"},

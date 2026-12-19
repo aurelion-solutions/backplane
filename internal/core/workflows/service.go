@@ -28,7 +28,8 @@ const (
 	// onlineWithin is how long after its last word a worker is online.
 	onlineWithin = time.Minute
 	// workersKept and runsKept are how long a worker not heard of, and a
-	// run that is over, are kept.
+	// run that is over, are kept; a workflow with keep_runs has its runs
+	// kept for good.
 	workersKept = 24 * time.Hour
 	runsKept    = 30 * 24 * time.Hour
 	// chainMax is how long a chain of runs, each started by the end of the
@@ -52,6 +53,15 @@ type Deps struct {
 	Sink    events.Sink
 	Now     func() time.Time
 	Log     *slog.Logger
+	// Modules opens the modules a product's action is given; nil where
+	// there are none to open.
+	Modules Modules
+}
+
+// Modules opens a module of a system in an environment, by its id or its
+// code: what a product's worker is given of it, its secrets among them.
+type Modules interface {
+	Open(ctx context.Context, ref string) (map[string]any, error)
 }
 
 // Service is the one place that moves a run.
@@ -175,9 +185,11 @@ func shownTo(f File, d *Definition, actions map[string]*Action) []string {
 
 // advance moves a run as far as it goes without an answer: every step
 // whose ways in are all settled is begun — handed out, or set waiting — or
-// passed over when none of them came, its branches side by side; then the
-// run is left waiting while a step of it waits, or ended once none is
-// under way. The caller holds the run's row.
+// passed over when none of them came, its branches side by side; a
+// for_each has the steps of as many items under way as it does at once,
+// the items begun in the order of its list; then the run is left waiting while a
+// step of it waits, or ended once none is under way. The caller holds the
+// run's row.
 func (s *Service) advance(ctx context.Context, db bun.IDB, run *Run) error {
 	rows, err := s.d.Repo.StepsOfRun(ctx, db, run.ID)
 	if err != nil {
@@ -188,16 +200,59 @@ func (s *Service) advance(ctx context.Context, db bun.IDB, run *Run) error {
 		return err
 	}
 	went := map[string]*StepRun{}
+	// items are the rows of the steps of each for_each, by the item.
+	items := map[int]map[string]*StepRun{}
 	sc := scope{args: run.Args, steps: map[string]map[string]any{}}
 	for _, r := range rows {
+		if r.Item != nil {
+			if items[*r.Item] == nil {
+				items[*r.Item] = map[string]*StepRun{}
+			}
+			items[*r.Item][r.Name] = r
+			continue
+		}
 		went[r.Name] = r
 		if r.Result != nil {
 			sc.steps[r.Name] = r.Result
 		}
 	}
-	steps := run.Definition.Steps
+	w := walk{s: s, ctx: ctx, db: db, run: run, actions: actions}
+	if stop, err := w.level(run.Definition.Steps, went, sc, nil, items); stop || err != nil {
+		return err
+	}
+	status := RunCompleted
+	for _, r := range went {
+		if r.Status == StepWaiting || r.Status == StepRunning && status == RunCompleted {
+			status = r.Status
+		}
+	}
+	if status == RunCompleted {
+		return s.end(ctx, db, run, RunCompleted, "")
+	}
+	run.Status = status
+	return s.d.Repo.SetRun(ctx, db, run.ID, status, "", nil)
+}
+
+// walk moves the steps of one run.
+type walk struct {
+	s       *Service
+	ctx     context.Context
+	db      bun.IDB
+	run     *Run
+	actions map[string]*Action
+}
+
+// level begins the steps side by side whose ways in are all settled — the
+// run's, or, with item set, those of one item of a for_each — and moves
+// every for_each under way. It says stop when it ended the run.
+func (w walk) level(steps []Step, went map[string]*StepRun, sc scope, item *int, items map[int]map[string]*StepRun) (bool, error) {
 	for place, step := range steps {
-		if went[step.Name] != nil {
+		if was := went[step.Name]; was != nil {
+			if step.Type == StepEach && was.open() {
+				if stop, err := w.each(step, was, sc, items); stop || err != nil {
+					return stop, err
+				}
+			}
 			continue
 		}
 		settled, came, into := true, false, false
@@ -213,36 +268,106 @@ func (s *Service) advance(ctx context.Context, db bun.IDB, run *Run) error {
 			}
 			leads, err := from.leadsTo(was.Status, sc)
 			if err != nil {
-				return s.end(ctx, db, run, RunFailed, fmt.Sprintf("step %s: %s", from.Name, err))
+				return true, w.s.end(w.ctx, w.db, w.run, RunFailed, fmt.Sprintf("step %s: %s", from.Name, err))
 			}
 			came = came || leads[step.Name]
 		}
 		if !settled {
 			continue
 		}
-		row := s.begin(run, step, place, sc, actions)
+		at := w.run.Definition.place(step.Name)
+		row := w.s.begin(w.run, step, at, sc, w.actions)
+		row.Item = item
 		if into && !came {
-			row = &StepRun{ID: row.ID, RunID: run.ID, Name: step.Name, Place: place, Status: StepSkipped, Args: map[string]any{}, StartedAt: row.StartedAt, FinishedAt: &row.StartedAt}
+			row = &StepRun{ID: row.ID, RunID: w.run.ID, Name: step.Name, Place: at, Item: item, Status: StepSkipped, Args: map[string]any{}, StartedAt: row.StartedAt, FinishedAt: &row.StartedAt}
 		}
-		if err := s.d.Repo.InsertStep(ctx, db, row); err != nil {
-			return err
+		if err := w.s.d.Repo.InsertStep(w.ctx, w.db, row); err != nil {
+			return true, err
 		}
 		went[step.Name] = row
 		if row.Status == StepFailed && step.OnError == onErrorFail {
-			return s.end(ctx, db, run, RunFailed, fmt.Sprintf("step %s: %s", step.Name, row.Error))
+			return true, w.s.end(w.ctx, w.db, w.run, RunFailed, fmt.Sprintf("step %s%s: %s", step.Name, ofItem(item), row.Error))
+		}
+		if row.Status == StepRunning && step.Type == StepEach {
+			if stop, err := w.each(step, row, sc, items); stop || err != nil {
+				return stop, err
+			}
 		}
 	}
-	status := RunCompleted
-	for _, r := range went {
-		if r.Status == StepWaiting || r.Status == StepRunning && status == RunCompleted {
-			status = r.Status
+	return false, nil
+}
+
+// each moves a for_each under way: the items under way go on, and new ones
+// begin while fewer than at_once are; once every item is over, it is over,
+// answering how each went.
+func (w walk) each(step Step, row *StepRun, sc scope, items map[int]map[string]*StepRun) (bool, error) {
+	list, _ := row.Args["items"].([]any)
+	under, over := 0, 0
+	for i := range list {
+		went := items[i]
+		if went == nil {
+			if under >= step.AtOnce {
+				continue
+			}
+			went = map[string]*StepRun{}
+			items[i] = went
+		}
+		if !itemOver(step.Steps, went) {
+			n := i
+			if stop, err := w.level(step.Steps, went, sc.of(list[i], resultsOf(went)), &n, nil); stop || err != nil {
+				return stop, err
+			}
+		}
+		if itemOver(step.Steps, went) {
+			over++
+		} else {
+			under++
 		}
 	}
-	if status == RunCompleted {
-		return s.end(ctx, db, run, RunCompleted, "")
+	if over < len(list) {
+		return false, nil
 	}
-	run.Status = status
-	return s.d.Repo.SetRun(ctx, db, run.ID, status, "", nil)
+	answers := make([]any, len(list))
+	for i, item := range list {
+		answers[i] = map[string]any{"item": item, "steps": resultsOf(items[i])}
+	}
+	now := w.s.d.Now()
+	result := map[string]any{"items": answers}
+	if _, err := w.s.d.Repo.EndStep(w.ctx, w.db, row.ID, 0, Ended{Status: StepCompleted, Result: result, At: now}); err != nil {
+		return true, err
+	}
+	row.Status, row.Result, row.FinishedAt = StepCompleted, result, &now
+	sc.steps[step.Name] = result
+	return false, nil
+}
+
+// itemOver says every step of an item has begun and none is under way.
+func itemOver(steps []Step, went map[string]*StepRun) bool {
+	for _, s := range steps {
+		if r := went[s.Name]; r == nil || r.open() {
+			return false
+		}
+	}
+	return true
+}
+
+// resultsOf are the answers of the steps of an item, by name.
+func resultsOf(went map[string]*StepRun) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for name, r := range went {
+		if r.Result != nil {
+			out[name] = r.Result
+		}
+	}
+	return out
+}
+
+// ofItem names the item a step is done for, in what is said of it.
+func ofItem(item *int) string {
+	if item == nil {
+		return ""
+	}
+	return fmt.Sprintf(" of item %d", *item+1)
 }
 
 // begin is the row of a step as it begins; failed when it cannot.
@@ -258,6 +383,22 @@ func (s *Service) begin(run *Run, step Step, place int, sc scope, actions map[st
 		return row
 	}
 	var err error
+	if step.Type == StepEach {
+		row.Deadline = nil
+		v, err := sc.resolve(step.Items)
+		if err != nil {
+			return fail(err)
+		}
+		list, ok := v.([]any)
+		switch {
+		case !ok:
+			return fail(fmt.Errorf("its items are no list"))
+		case len(list) > maxItems:
+			return fail(fmt.Errorf("its items are %d, and a for_each goes through %d at most", len(list), maxItems))
+		}
+		row.Args = map[string]any{"items": list}
+		return row
+	}
 	if step.Type == StepWait {
 		row.Status, row.Event = StepWaiting, step.Event
 		if row.Args, err = sc.resolveMap(step.Match); err != nil {
@@ -312,6 +453,10 @@ func (s *Service) end(ctx context.Context, db bun.IDB, run *Run, status, why str
 				return err
 			}
 			r.Status = StepCancelled
+		}
+		// What the steps of a for_each answered is in its own answer.
+		if r.Item != nil {
+			continue
 		}
 		steps[r.Name] = map[string]any{"status": r.Status, "result": r.Result}
 	}

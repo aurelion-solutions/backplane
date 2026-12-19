@@ -13,6 +13,13 @@ operation and is online; the choosing lives in
 [connectors/tasks](../connectors/tasks/). The task carries the
 application's whole input: its `config`, with its secrets laid over it.
 
+An Application is a **module**: one part of a system, with its own
+address and its own sign-in. A system is the umbrella — CGRateS, an
+ERP — and is kept by [environments](../../inventory/environments/); a
+module of it names the environment and the system it stands in. A
+product reaches a module through it: Mint's stand of a billing is the
+billing's module in an environment.
+
 ## The entity
 
 | Field | Meaning |
@@ -24,6 +31,7 @@ application's whole input: its `config`, with its secrets laid over it.
 | `has_secrets` | Whether there are secrets kept. |
 | `required_connector_tags` | The tags a connector must carry, every one of them, to be sent this application's tasks. With none, no connector is. Trimmed, kept once, at most 32 of 64 characters each. |
 | `is_active` | Whether the application is in service. Decommission flips it false. |
+| `environment_id`, `system_id` | The environment and the system it is a module of; both or neither. The system must stand in that environment. |
 | `owner` | Accountable party (email / team handle), nullable. Carried as **inventory data**, not UI-managed config — findings on this application's accounts inherit it for routing. |
 
 The snake_case JSON wire shape is locked: `aurelion-engineering-studio`
@@ -41,7 +49,9 @@ breaking change for every consumer.
   `secrets` left out stay as they are; `{}` forgets them.
 - **Open** finds an application by its id or its code and puts its
   config and its secrets together into a task's input; where both name
-  a field, the secret one stands. **Carrying** lists the applications in
+  a field, the secret one stands. **OpenModule** does the same for a
+  module alone: what a workflow step is given when its action opens an
+  arg (see [workflows](../../core/workflows/README.md)). **Carrying** lists the applications in
   service whose tags include every one given — what `connectors.send`
   sends to when a schedule names tags.
 - **Decommission** flips `is_active` false and emits
@@ -59,7 +69,7 @@ Mounted under `/api/v0`:
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/applications` | List all, ordered by name. |
+| GET | `/applications` | List all, ordered by name. `?modules=true` lists only modules; `&environment=` and `&system=` narrow them. |
 | POST | `/applications` | Create. 400 on an invalid payload, 409 on duplicate code. |
 | PATCH | `/applications/:id` | Partial update. |
 | DELETE | `/applications/:id` | Hard delete, with its secrets. |

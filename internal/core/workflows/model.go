@@ -56,8 +56,12 @@ type Action struct {
 	ArgsSchema   map[string]any `bun:"args_schema,type:jsonb"`
 	ResultSchema map[string]any `bun:"result_schema,type:jsonb"`
 	// Repeatable says it may be done twice.
-	Repeatable bool      `bun:"repeatable"`
-	Secrets    bool      `bun:"secrets"`
+	Repeatable bool `bun:"repeatable"`
+	Secrets    bool `bun:"secrets"`
+	// Opens names the args that name a module of a system in an
+	// environment, by its id or code: a product's worker is given the
+	// module whole, secrets and all, in their place.
+	Opens      []string  `bun:"opens,type:jsonb"`
 	DeclaredAt time.Time `bun:"declared_at"`
 }
 
@@ -99,8 +103,12 @@ type StepRun struct {
 	ID    uuid.UUID `bun:"id,pk,type:uuid"`
 	RunID uuid.UUID `bun:"run_id,type:uuid"`
 	Name  string    `bun:"name"`
-	// Place is its place among the workflow's steps, from 0.
-	Place  int    `bun:"place"`
+	// Place is its place among the workflow's steps, from 0, those of a
+	// for_each right after it.
+	Place int `bun:"place"`
+	// Item is, of a step of a for_each, the place in its list of the item
+	// it is done for; nil for any other.
+	Item   *int   `bun:"item"`
 	Status string `bun:"status"`
 	// Action is engine.action, Owner whose it is; empty for a wait.
 	Action string `bun:"action"`

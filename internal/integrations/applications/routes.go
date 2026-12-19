@@ -88,8 +88,22 @@ func targetError(c echo.Context, err error) error {
 	return c.JSON(http.StatusInternalServerError, errorBody(err))
 }
 
+// listHandler lists every application; with ?modules=true, or an
+// ?environment= or a ?system=, only the modules of those.
 func listHandler(svc *Service) echo.HandlerFunc {
 	return func(c echo.Context) error {
+		env, envErr := optionalID(c.QueryParam("environment"))
+		system, sysErr := optionalID(c.QueryParam("system"))
+		if err := errors.Join(envErr, sysErr); err != nil {
+			return c.JSON(http.StatusBadRequest, errorBody(err))
+		}
+		if env != nil || system != nil || c.QueryParam("modules") == "true" {
+			apps, err := svc.Modules(c.Request().Context(), env, system)
+			if err != nil {
+				return c.JSON(http.StatusInternalServerError, errorBody(err))
+			}
+			return c.JSON(http.StatusOK, apps)
+		}
 		apps, err := svc.List(c.Request().Context())
 		if err != nil {
 			return c.JSON(http.StatusInternalServerError, errorBody(err))
@@ -178,6 +192,17 @@ func matchingHandler(svc *Service, matcher MatchingProvider) echo.HandlerFunc {
 		}
 		return c.JSON(http.StatusOK, instances)
 	}
+}
+
+func optionalID(raw string) (*uuid.UUID, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %q is no id", ErrInvalid, raw)
+	}
+	return &id, nil
 }
 
 func errorBody(err error) map[string]string {

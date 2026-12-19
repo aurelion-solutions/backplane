@@ -18,6 +18,7 @@ workflow:
   name: baseline.check          # lowercase words joined by dots
   version: 1
   schema_version: 1
+  keep_runs: true               # runs are never cleared away; 30 days when left out
   args:                         # JSON Schema of what a run is given
     type: object
     required: [environment]
@@ -49,7 +50,34 @@ workflow:
     - { name: all_clear, engine: noop, action: echo, args: { message: fine } }
 ```
 
-- The args are held against the schema as they are: a `default` in it is not
+A step may be done once for each item of a list, each item a chain of its
+own:
+
+```yaml
+    - name: each_test
+      type: for_each
+      items: "${args.tests}"      # one template that comes to a list, 1000 at most
+      at_once: 4                  # items under way together; 4 when left out, 32 at most
+      steps:                      # calls only, the ways between them as anywhere
+        - { name: play, engine: mint.tests, action: play, args: { test: "${item}" }, next: [check] }
+        - { name: check, engine: mint.tests, action: check, args: { trial: "${steps.play.result.trial}" } }
+      next: [judge]
+```
+
+- `${item}` is the item, `${item.X}` a field of it; a step of the for_each
+  reads `${steps.S.result.X}` of its own item's steps, and of the steps
+  before the for_each.
+- An item goes on to its next step as soon as its step before is over,
+  whatever the others are at. Items begin in the order of the list.
+- Once every item is over, the for_each answers `items`: for each, the
+  `item` and what its `steps` answered. A step after it reads that; the
+  steps inside are not read from outside.
+- A step of an item that fails ends the run, as any step does, unless it
+  says `on_error: continue`. Its row says which item it was done for
+  (`item`, from 0).
+- A for_each holds no for_each.
+
+: a `default` in it is not
   filled in.
 - `${args.X}` is what the run was given, `${steps.S.result.X}` what a step
   before it answered: only of a step every way here goes through.
@@ -118,11 +146,20 @@ begins with its name.
 
 | Request | What it is |
 |---|---|
-| `PUT /workflow-actions/{product}` | `{actions: [{name, about, args_schema, result_schema, repeatable}]}`: all it carries out, in place of what it said before |
+| `PUT /workflow-actions/{product}` | `{actions: [{name, about, args_schema, result_schema, repeatable, opens}]}`: all it carries out, in place of what it said before |
 | `POST /workflow-steps/claim` | `{worker, labels, started_at, wait_seconds}` → `200 {step, attempt, run, name, action, args, deadline, heartbeat_seconds}`, or `204` when none came in up to 20 seconds |
 | `POST /workflow-steps/{id}/heartbeat` | `{attempt, worker, labels, started_at}` → `{stop}`: `true` when the step is over or another's |
 | `POST /workflow-steps/{id}/result` | `{attempt, ok, result, error}`. `409` when the step was given to another since |
 | `POST /workflow-events` | `{id, event, payload}`: something happened there. `id` is a UUID; an event said twice is acted on once |
+
+`opens` names args, at most 8, that are each a module (an application of a
+system in an environment) by its id or code. The step keeps only that
+name; the worker that claims it is given the module in its place: `{id,
+code, name, environment_id, system_id, config}`, its secrets laid over
+`config`. So a password reaches the worker for that step alone, and is in
+no run, step or event. A module that cannot be opened fails the step.
+Any product may open any module: what it is given is whatever the
+workflow names.
 
 A worker silent for a minute loses its step: an action that is
 `repeatable` is handed out again, as a new `attempt`; any other has failed,
@@ -149,7 +186,8 @@ fails, and says whether a worker that could was there.
   side by side.
 - A run's end and its event are written in that transaction
   (`workflow_outbox`), so an end is told even when the broker was away.
-- Runs are kept for 30 days after they end.
+- Runs are cleared away 30 days after they end. Those of a workflow with
+  `keep_runs: true` are not, however old.
 
 ## A new action of the backplane
 

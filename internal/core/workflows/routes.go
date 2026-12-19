@@ -274,7 +274,7 @@ func (h handlers) actions(c echo.Context) error {
 	rows, err := h.svc.Actions(c.Request().Context())
 	items := make([]ActionView, 0, len(rows))
 	for _, a := range rows {
-		items = append(items, ActionView{Name: a.Name, Owner: a.Owner, About: a.About, ArgsSchema: a.ArgsSchema, ResultSchema: a.ResultSchema, Repeatable: a.Repeatable, Secrets: a.Secrets})
+		items = append(items, ActionView{Name: a.Name, Owner: a.Owner, About: a.About, ArgsSchema: a.ArgsSchema, ResultSchema: a.ResultSchema, Repeatable: a.Repeatable, Secrets: a.Secrets, Opens: a.Opens})
 	}
 	return answer(c, http.StatusOK, map[string]any{"items": items}, err)
 }
@@ -290,7 +290,7 @@ func (h handlers) declare(c echo.Context) error {
 	}
 	rows := make([]*Action, 0, len(in.Actions))
 	for _, a := range in.Actions {
-		rows = append(rows, &Action{Name: a.Name, About: a.About, ArgsSchema: a.ArgsSchema, ResultSchema: a.ResultSchema, Repeatable: a.Repeatable})
+		rows = append(rows, &Action{Name: a.Name, About: a.About, ArgsSchema: a.ArgsSchema, ResultSchema: a.ResultSchema, Repeatable: a.Repeatable, Opens: a.Opens})
 	}
 	if err := h.svc.Declare(c.Request().Context(), product, rows); err != nil {
 		return fail(c, err)

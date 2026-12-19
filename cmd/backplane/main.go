@@ -80,6 +80,7 @@ import (
 	"github.com/aurelion-solutions/backplane/internal/inventory/employee_records"
 	"github.com/aurelion-solutions/backplane/internal/inventory/employment_record_matches"
 	"github.com/aurelion-solutions/backplane/internal/inventory/employments"
+	"github.com/aurelion-solutions/backplane/internal/inventory/environments"
 	"github.com/aurelion-solutions/backplane/internal/inventory/estate"
 	"github.com/aurelion-solutions/backplane/internal/inventory/evidence_chain"
 	"github.com/aurelion-solutions/backplane/internal/inventory/findings"
@@ -305,7 +306,14 @@ func run(log *slog.Logger) error {
 
 	// Integrations -----------------------------------------------------
 	appsRepo := applications.NewBunRepository(db)
-	appsSvc := applications.NewService(appsRepo, eventsSink, sm, nil)
+	environmentsSvc := environments.NewService(environments.Deps{
+		Repo: environments.NewRepository(),
+		InTx: environments.InTx(directory_users.BunTx(db)),
+		Sink: eventsSink,
+		Log:  log,
+	})
+	appsSvc := applications.NewService(appsRepo, eventsSink, sm, nil).
+		WithPlaces(placesAdapter{svc: environmentsSvc, tenant: authAdminTenant})
 
 	connRepo := connectors.NewBunRepository(db)
 	connKey, err := connectorSigningKey(settings.Connectors.SigningKeyB64)
@@ -522,6 +530,7 @@ func run(log *slog.Logger) error {
 		Catalog: workflowCatalog,
 		Sink:    eventsSink,
 		Log:     workflowsLog,
+		Modules: modulesForSteps{svc: appsSvc},
 	})
 	go workflowsSvc.RunBeat(ctx)
 	workflowsChan, err := mq.Conn.Channel()
@@ -638,6 +647,7 @@ func run(log *slog.Logger) error {
 		Log:  log,
 	})
 	teams.RegisterRoutes(apiV0, teamsSvc, authAdminTenant)
+	environments.RegisterRoutes(apiV0, environmentsSvc, authAdminTenant)
 	outsideITSM, err := wiring.ITSM(settings.ITSM)
 	if err != nil {
 		return fmt.Errorf("itsm: %w", err)
@@ -788,6 +798,40 @@ func (a applicationsForTasks) Open(ctx context.Context, ref string) (*tasks.Appl
 		return nil, err
 	}
 	return &tasks.Application{Code: app.Code, Tags: app.RequiredConnectorTags, Input: input, Active: app.IsActive}, nil
+}
+
+// modulesForSteps lets a product's step be given the module an arg
+// names: its config with its secrets laid over it, and where it stands.
+type modulesForSteps struct{ svc *applications.Service }
+
+func (m modulesForSteps) Open(ctx context.Context, ref string) (map[string]any, error) {
+	app, input, err := m.svc.OpenModule(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	var config map[string]any
+	if err := json.Unmarshal(input, &config); err != nil {
+		return nil, fmt.Errorf("the input of %s: %w", app.Code, err)
+	}
+	return map[string]any{
+		"id":             app.ID.String(),
+		"code":           app.Code,
+		"name":           app.Name,
+		"environment_id": app.EnvironmentID.String(),
+		"system_id":      app.SystemID.String(),
+		"config":         config,
+	}, nil
+}
+
+// placesAdapter tells applications whether a system stands in an
+// environment, so a module is made only of a system where it stands.
+type placesAdapter struct {
+	svc    *environments.Service
+	tenant uuid.UUID
+}
+
+func (a placesAdapter) Stands(ctx context.Context, environmentID, systemID uuid.UUID) (bool, error) {
+	return a.svc.Stands(ctx, a.tenant, environmentID, systemID)
 }
 
 // matchingAdapter bridges applications → connectors.

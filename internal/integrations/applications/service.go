@@ -43,7 +43,38 @@ type Service struct {
 	events  EventSink
 	secrets secretmanagers.FullManager
 	objects Objects
+	places  Places
 	now     func() time.Time
+}
+
+// Places says whether a system stands in an environment: a module is
+// only of a system where it stands.
+type Places interface {
+	Stands(ctx context.Context, environmentID, systemID uuid.UUID) (bool, error)
+}
+
+// WithPlaces lets applications be modules of systems in environments.
+func (s *Service) WithPlaces(places Places) *Service {
+	s.places = places
+	return s
+}
+
+// module checks that the system stands in the environment.
+func (s *Service) module(ctx context.Context, environmentID, systemID *uuid.UUID) error {
+	if environmentID == nil {
+		return nil
+	}
+	if s.places == nil {
+		return fmt.Errorf("%w: no environments here to make a module in", ErrInvalid)
+	}
+	ok, err := s.places.Stands(ctx, *environmentID, *systemID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: system %s does not stand in environment %s", ErrInvalid, systemID, environmentID)
+	}
+	return nil
 }
 
 // Objects says where an estate object a system is made of is reached:
@@ -140,6 +171,10 @@ func (s *Service) Create(ctx context.Context, in CreatePayload) (*Application, e
 	if in.IsActive != nil {
 		app.IsActive = *in.IsActive
 	}
+	if err := s.module(ctx, in.EnvironmentID, in.SystemID); err != nil {
+		return nil, err
+	}
+	app.EnvironmentID, app.SystemID = in.EnvironmentID, in.SystemID
 	if in.ObjectID != nil {
 		if err := s.fromObject(ctx, *in.ObjectID, app.Config); err != nil {
 			return nil, err
@@ -172,6 +207,38 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (*Application, error) {
 // List returns every Application ordered by name ASC.
 func (s *Service) List(ctx context.Context) ([]*Application, error) {
 	return s.repo.List(ctx)
+}
+
+// Modules returns the applications that are modules, of that
+// environment and of that system when they are given, ordered by name.
+func (s *Service) Modules(ctx context.Context, environmentID, systemID *uuid.UUID) ([]*Application, error) {
+	all, err := s.repo.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []*Application{}
+	for _, a := range all {
+		if a.EnvironmentID == nil ||
+			environmentID != nil && *a.EnvironmentID != *environmentID ||
+			systemID != nil && *a.SystemID != *systemID {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+// OpenModule is Open of a module only: an application that is no module
+// of a system in an environment is ErrNotFound.
+func (s *Service) OpenModule(ctx context.Context, ref string) (*Application, json.RawMessage, error) {
+	app, input, err := s.Open(ctx, ref)
+	if err != nil {
+		return nil, nil, err
+	}
+	if app.EnvironmentID == nil {
+		return nil, nil, fmt.Errorf("%w: %s is no module of a system in an environment", ErrNotFound, app.Code)
+	}
+	return app, input, nil
 }
 
 // Update applies a partial patch and writes the result back. Errors:

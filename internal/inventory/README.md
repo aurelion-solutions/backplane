@@ -29,6 +29,7 @@ inventory carries the state.
 |---|---|
 | [`directory_users`](directory_users/) | Who may sign in, and their role in each product. |
 | [`teams`](teams/) | Teams those people work in, shared by every product. |
+| [`environments`](environments/) | Environments the customer runs and the systems in each, shared by every product. |
 | [`incidents`](incidents/) | Incidents of every product: kept here, or in Jira, ServiceNow or BMC with copies here. |
 
 **Raw identity ingest (HRIS / AD / SAP side)**:

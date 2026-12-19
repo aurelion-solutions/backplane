@@ -42,6 +42,7 @@ func RegisterRoutes(g *echo.Group, provider Provider) {
 	g.GET("/cartridges/:id/policies", listPoliciesHandler(provider))
 	g.GET("/cartridges/:id/workflows", listWorkflowsHandler(provider))
 	g.GET("/cartridges/:id/app", appHandler(provider))
+	g.GET("/products/:product/settings", productSettingsHandler(provider))
 }
 
 func listHandler(p Provider) echo.HandlerFunc {

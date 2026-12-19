@@ -1,0 +1,127 @@
+// SPDX-FileCopyrightText: 2026 Michael Abramovich
+//
+// SPDX-License-Identifier: BUSL-1.1
+
+package environments
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
+)
+
+// RegisterRoutes mounts the environments surface on g, scoped to tenant
+// until per-tenant resolution lands.
+func RegisterRoutes(g *echo.Group, svc *Service, tenant uuid.UUID) {
+	h := handlers{svc: svc, tenant: tenant}
+	g.GET("/environments", h.list)
+	g.POST("/environments", h.create)
+	g.GET("/environments/:id", h.get)
+	g.PATCH("/environments/:id", h.rename)
+	g.POST("/environments/:id/systems", h.addSystem)
+	g.PATCH("/systems/:id", h.renameSystem)
+}
+
+type handlers struct {
+	svc    *Service
+	tenant uuid.UUID
+}
+
+func (h handlers) list(c echo.Context) error {
+	rows, err := h.svc.List(c.Request().Context(), h.tenant)
+	if err != nil {
+		return fail(c, err)
+	}
+	if rows == nil {
+		rows = []*Environment{}
+	}
+	return c.JSON(http.StatusOK, ListResponse{Items: rows})
+}
+
+func (h handlers) create(c echo.Context) error {
+	var in NamePayload
+	if err := c.Bind(&in); err != nil {
+		return fail(c, ErrInvalid)
+	}
+	e, err := h.svc.Create(c.Request().Context(), h.tenant, in.Name)
+	if err != nil {
+		return fail(c, err)
+	}
+	return c.JSON(http.StatusCreated, e)
+}
+
+func (h handlers) get(c echo.Context) error {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return fail(c, ErrInvalid)
+	}
+	e, err := h.svc.Get(c.Request().Context(), h.tenant, id)
+	if err != nil {
+		return fail(c, err)
+	}
+	return c.JSON(http.StatusOK, e)
+}
+
+func (h handlers) rename(c echo.Context) error {
+	id, name, err := named(c)
+	if err != nil {
+		return fail(c, err)
+	}
+	e, err := h.svc.Rename(c.Request().Context(), h.tenant, id, name)
+	if err != nil {
+		return fail(c, err)
+	}
+	return c.JSON(http.StatusOK, e)
+}
+
+func (h handlers) addSystem(c echo.Context) error {
+	id, name, err := named(c)
+	if err != nil {
+		return fail(c, err)
+	}
+	s, err := h.svc.AddSystem(c.Request().Context(), h.tenant, id, name)
+	if err != nil {
+		return fail(c, err)
+	}
+	return c.JSON(http.StatusCreated, s)
+}
+
+func (h handlers) renameSystem(c echo.Context) error {
+	id, name, err := named(c)
+	if err != nil {
+		return fail(c, err)
+	}
+	s, err := h.svc.RenameSystem(c.Request().Context(), h.tenant, id, name)
+	if err != nil {
+		return fail(c, err)
+	}
+	return c.JSON(http.StatusOK, s)
+}
+
+// named reads a request that gives what the path names by id a name.
+func named(c echo.Context) (uuid.UUID, string, error) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return uuid.Nil, "", ErrInvalid
+	}
+	var in NamePayload
+	if err := c.Bind(&in); err != nil {
+		return uuid.Nil, "", ErrInvalid
+	}
+	return id, in.Name, nil
+}
+
+func fail(c echo.Context, err error) error {
+	status := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrSystemNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, ErrNameTaken), errors.Is(err, ErrSystemNameTaken), errors.Is(err, ErrStandsAlready):
+		status = http.StatusConflict
+	case errors.Is(err, ErrInvalid):
+		status = http.StatusBadRequest
+	}
+	return c.JSON(status, map[string]string{"detail": err.Error()})
+}

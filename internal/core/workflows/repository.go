@@ -211,8 +211,11 @@ func (repository) CountRuns(ctx context.Context, db bun.IDB, f RunFilter) (int, 
 	return f.on(db.NewSelect().Model((*Run)(nil))).Count(ctx)
 }
 
+// ForgetRuns clears away the runs over before then, but for those whose
+// workflow, as it was when they started, says they are kept.
 func (repository) ForgetRuns(ctx context.Context, db bun.IDB, before time.Time) error {
-	_, err := db.NewDelete().Model((*Run)(nil)).Where("finished_at < ?", before).Exec(ctx)
+	_, err := db.NewDelete().Model((*Run)(nil)).Where("finished_at < ?", before).
+		Where("definition->'keep_runs' IS DISTINCT FROM 'true'::jsonb").Exec(ctx)
 	return err
 }
 

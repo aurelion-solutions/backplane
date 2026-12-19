@@ -22,6 +22,7 @@ const (
 	EventActorComponentCustomers       = "inventory.customers"
 	EventActorComponentDirectoryUsers  = "inventory.directory_users"
 	EventActorComponentTeams           = "inventory.teams"
+	EventActorComponentEnvironments    = "inventory.environments"
 	EventActorComponentIncidents       = "inventory.incidents"
 	EventActorComponentPrincipals      = "inventory.principals"
 )
@@ -82,6 +83,11 @@ const (
 	EventTeamCreated = "inventory.team.created"
 	EventTeamUpdated = "inventory.team.updated"
 	EventTeamDeleted = "inventory.team.deleted"
+
+	EventEnvironmentCreated     = "inventory.environment.created"
+	EventEnvironmentRenamed     = "inventory.environment.renamed"
+	EventEnvironmentSystemAdded = "inventory.environment.system_added"
+	EventSystemRenamed          = "inventory.system.renamed"
 
 	EventIncidentOpened  = "inventory.incident.opened"
 	EventIncidentMoved   = "inventory.incident.moved"

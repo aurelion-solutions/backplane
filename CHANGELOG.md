@@ -9,6 +9,21 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /products/{product}/settings`: the `settings.yaml` of a product's cartridges, the shared one first, as the product is to read them.
+
+#### A step for each item
+
+- `type: for_each` in a workflow: steps done for each item of a list, each item a chain of its own, `at_once` of them under way together; `${item}` in their args. A step row says its `item`. Migration `20261218140000_workflow_items`.
+
+#### Modules
+
+- An application may be a module of a system in an environment: `environment_id` and `system_id` on `POST /applications`; `GET /applications?modules=true&environment=&system=`. Migration `20261218100000_modules`.
+- A product's action may `opens` args: the worker that claims the step is given each named module, its secrets laid over its config. The step keeps only the module's id.
+
+#### Environments
+
+- `inventory/environments`: the environments a customer runs and the systems that stand in each, the same for every product. `/environments`, `/environments/{id}/systems` and `PATCH /systems/{id}`; events `inventory.environment.*` and `inventory.system.renamed`. Migration `20261217120000_environments`.
+
 #### Access by rules, carried out
 
 - `engines/access_plan`: compares the accounts a principal is to have by the cartridges' rules with those it has, and writes the difference down as a plan: what to create, block, unblock or delete, by which rule, and on what day. Action `access_plan.plan`.
@@ -31,6 +46,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - `/workflows`, `/workflow-runs`, `/workflow-steps`, `/workflow-workers` and `/workflow-actions` under `/api/v0`; `GET /.well-known/workflow-schema.json`, the JSON Schema of a file with the args of every action there is.
 - A file that does not read is listed with why (`problem`), and the others work.
 - Products carry out their own steps over HTTP: a product declares its actions (`PUT /workflow-actions/{product}`), asks for work (`POST /workflow-steps/claim`), says it is still at it and answers (`/heartbeat`, `/result`), and tells its events (`POST /workflow-events`). The backplane never calls a product.
+- `keep_runs: true` in a workflow's file: its runs are never cleared away. Any other run is, 30 days after it ends.
 - `cause` on `POST /workflows/{name}/runs` names the occasion: said again, it starts nothing and answers with the run it started.
 - A run's end is the event `workflow.run.completed`, `.failed` or `.cancelled`, written in the transaction that ends the run and told once the broker takes it. Another workflow may start by it; a chain ends at sixteen.
 - Actions: `http.request` calls an outside service, `mail.send` writes a letter, `incidents.keep`, `.move` and `.update` keep incidents by a key, `labels.set` and `.remove` label objects of the estate.

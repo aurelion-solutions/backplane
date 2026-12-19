@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 	"time"
@@ -22,6 +23,11 @@ import (
 const maxWorkerName = 200
 
 var actionRe = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
+
+// argRe is the name of an arg an action opens; maxOpens how many it may.
+var argRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+const maxOpens = 8
 
 // Outcome is what a worker answers: what the action answered, or why it
 // could not.
@@ -69,6 +75,19 @@ func (s *Service) Declare(ctx context.Context, product string, actions []*Action
 				return fmt.Errorf("%w: %s: no JSON Schema: %w", ErrUnfit, a.Name, err)
 			}
 		}
+		if len(a.Opens) > maxOpens {
+			return fmt.Errorf("%w: %s opens at most %d args", ErrUnfit, a.Name, maxOpens)
+		}
+		named := map[string]bool{}
+		for _, arg := range a.Opens {
+			if !argRe.MatchString(arg) || named[arg] {
+				return fmt.Errorf("%w: %s: %q is no arg to open, or is named twice", ErrUnfit, a.Name, arg)
+			}
+			named[arg] = true
+		}
+		if a.Opens == nil {
+			a.Opens = []string{}
+		}
 		// Secrets of the settings never leave the backplane.
 		a.Owner, a.Secrets, a.DeclaredAt = product, false, s.d.Now()
 	}
@@ -99,13 +118,64 @@ func (s *Service) Here(ctx context.Context, w Worker) error {
 }
 
 // Claim hands a worker of the owner the oldest step it may take; nil when
-// there is none.
+// there is none. The args its action opens are the modules they name, in
+// this answer only: the step keeps the names. A step whose module cannot
+// be opened has failed, and is not handed out.
 func (s *Service) Claim(ctx context.Context, owner, worker string, labels []string) (step *StepRun, err error) {
+	failed := false
 	err = s.d.InTx(ctx, func(ctx context.Context, db bun.IDB) error {
 		step, err = s.d.Repo.Claim(ctx, db, owner, worker, labels, s.d.Now())
-		return err
+		if err != nil || step == nil {
+			return err
+		}
+		actions, err := s.actions(ctx, db)
+		if err != nil {
+			return err
+		}
+		a := actions[step.Action]
+		if a == nil || len(a.Opens) == 0 {
+			return nil
+		}
+		args, why := s.open(ctx, a.Opens, step.Args)
+		if why == "" {
+			step.Args = args
+			return nil
+		}
+		failed = true
+		if err := s.settle(ctx, db, step, step.Attempt, Outcome{Error: why}); err != nil && !errors.Is(err, ErrStale) {
+			return err
+		}
+		step = nil
+		return nil
 	})
+	if failed {
+		s.tell(ctx)
+	}
 	return step, err
+}
+
+// open puts in place of each arg named the module it names; why it could
+// not, when it could not.
+func (s *Service) open(ctx context.Context, names []string, args map[string]any) (map[string]any, string) {
+	out := maps.Clone(args)
+	if out == nil {
+		out = map[string]any{}
+	}
+	for _, name := range names {
+		ref, ok := out[name].(string)
+		if !ok || ref == "" {
+			return nil, fmt.Sprintf("%s names no module", name)
+		}
+		if s.d.Modules == nil {
+			return nil, fmt.Sprintf("%s: there are no modules to open here", name)
+		}
+		module, err := s.d.Modules.Open(ctx, ref)
+		if err != nil {
+			return nil, fmt.Sprintf("%s: the module %s: %v", name, ref, err)
+		}
+		out[name] = module
+	}
+	return out, ""
 }
 
 // Heard notes that a step is still being done. ErrStale says to stop: the
@@ -187,7 +257,7 @@ func (s *Service) settle(ctx context.Context, db bun.IDB, step *StepRun, attempt
 	}
 	said := run.Definition.step(step.Name)
 	if !o.OK && (said == nil || said.OnError == onErrorFail) {
-		return s.end(ctx, db, run, RunFailed, fmt.Sprintf("step %s: %s", step.Name, o.Error))
+		return s.end(ctx, db, run, RunFailed, fmt.Sprintf("step %s%s: %s", step.Name, ofItem(step.Item), o.Error))
 	}
 	return s.advance(ctx, db, run)
 }

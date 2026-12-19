@@ -22,6 +22,7 @@
         "schema_version": { "const": 1 },
         "args": { "type": ["object", "null"], "description": "What a run is given, as a JSON Schema. Left out, a run is given nothing." },
         "triggers": { "type": ["array", "null"], "items": { "$ref": "#/$defs/trigger" }, "description": "What starts a run by itself. Anyone may start one by hand." },
+        "keep_runs": { "type": "boolean", "default": false, "description": "Its runs are never cleared away. Left out, a run is forgotten 30 days after it ends." },
         "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } }
       }
     }
@@ -53,7 +54,7 @@
         "args_from_payload": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1 }, "description": "Args read from the payload, each at a dotted path." }
       }
     },
-    "step": { "oneOf": [{ "$ref": "#/$defs/call" }, { "$ref": "#/$defs/wait" }] },
+    "step": { "oneOf": [{ "$ref": "#/$defs/call" }, { "$ref": "#/$defs/wait" }, { "$ref": "#/$defs/for_each" }] },
     "step_name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
     "next": {
       "type": ["array", "null"],
@@ -90,6 +91,21 @@
         "worker": { "type": "string", "description": "The label its worker must bear, as site=fra-1." },
         "timeout": { "$ref": "#/$defs/span" }
       }
+    },
+    "for_each": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type", "items", "steps"],
+      "properties": {
+        "name": { "$ref": "#/$defs/step_name" },
+        "type": { "const": "for_each" },
+        "items": { "type": "string", "pattern": "^\\$\\{[^}]+\\}$", "description": "The list it goes through: one template, as ${args.tests}. At most 1000 items." },
+        "at_once": { "type": "integer", "minimum": 1, "maximum": 32, "default": 4, "description": "How many items are under way together." },
+        "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/call" }, "description": "What is done for each item, the ways between them as between any steps. ${item} is the item; ${steps.S.result.X} of a step of it is what that step answered for this item." },
+        "on_error": { "enum": ["fail", "continue"] },
+        "next": { "$ref": "#/$defs/next" }
+      },
+      "description": "Steps done for each item of a list, as many items at once as at_once says. It answers items: for each, the item and what its steps answered. A step of an item that fails ends the run, unless it says on_error: continue."
     },
     "wait": {
       "type": "object",

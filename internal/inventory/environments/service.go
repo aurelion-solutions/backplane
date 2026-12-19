@@ -1,0 +1,201 @@
+// SPDX-FileCopyrightText: 2026 Michael Abramovich
+//
+// SPDX-License-Identifier: BUSL-1.1
+
+package environments
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/uptrace/bun"
+
+	"github.com/aurelion-solutions/backplane/internal/core/correlation"
+	"github.com/aurelion-solutions/backplane/internal/core/events"
+	"github.com/aurelion-solutions/backplane/internal/inventory/shared"
+)
+
+// EventSink mirrors core/events.Sink.
+type EventSink interface {
+	Emit(ctx context.Context, env events.Envelope) error
+}
+
+// InTx runs fn in one database transaction.
+type InTx func(ctx context.Context, fn func(ctx context.Context, db bun.IDB) error) error
+
+// Deps bundles what the Service needs.
+type Deps struct {
+	Repo Repository
+	InTx InTx
+	Sink EventSink
+	Now  func() time.Time
+	Log  *slog.Logger
+}
+
+// Service is the only writer of environments and systems.
+type Service struct{ d Deps }
+
+// NewService wires the Service.
+func NewService(d Deps) *Service {
+	if d.Now == nil {
+		d.Now = func() time.Time { return time.Now().UTC() }
+	}
+	if d.Log == nil {
+		d.Log = slog.Default()
+	}
+	return &Service{d: d}
+}
+
+// List returns every environment with its systems, by name.
+func (s *Service) List(ctx context.Context, tenantID uuid.UUID) (rows []*Environment, err error) {
+	err = s.d.InTx(ctx, func(ctx context.Context, db bun.IDB) error {
+		rows, err = s.d.Repo.List(ctx, db, tenantID)
+		return err
+	})
+	return rows, err
+}
+
+// Get returns one environment with its systems.
+func (s *Service) Get(ctx context.Context, tenantID, id uuid.UUID) (e *Environment, err error) {
+	err = s.d.InTx(ctx, func(ctx context.Context, db bun.IDB) error {
+		e, err = s.d.Repo.Get(ctx, db, tenantID, id)
+		return err
+	})
+	return e, err
+}
+
+// Stands says whether the system stands in the environment; false when
+// either is not there.
+func (s *Service) Stands(ctx context.Context, tenantID, id, systemID uuid.UUID) (bool, error) {
+	e, err := s.Get(ctx, tenantID, id)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, sys := range e.Systems {
+		if sys.ID == systemID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Create makes an environment nothing stands in.
+func (s *Service) Create(ctx context.Context, tenantID uuid.UUID, rawName string) (*Environment, error) {
+	name, err := cleanName(rawName)
+	if err != nil {
+		return nil, err
+	}
+	now := s.d.Now()
+	e := &Environment{ID: uuid.New(), TenantID: tenantID, Name: name, CreatedAt: now, UpdatedAt: now, Systems: []System{}}
+	err = s.d.InTx(ctx, func(ctx context.Context, db bun.IDB) error { return s.d.Repo.Save(ctx, db, e) })
+	if err != nil {
+		return nil, err
+	}
+	s.emit(ctx, shared.EventEnvironmentCreated, environmentFacts(e))
+	return e, nil
+}
+
+// Rename gives an environment another name.
+func (s *Service) Rename(ctx context.Context, tenantID, id uuid.UUID, rawName string) (*Environment, error) {
+	name, err := cleanName(rawName)
+	if err != nil {
+		return nil, err
+	}
+	e, err := s.change(ctx, tenantID, id, func(ctx context.Context, db bun.IDB, e *Environment) error {
+		e.Name, e.UpdatedAt = name, s.d.Now()
+		return s.d.Repo.Save(ctx, db, e)
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.emit(ctx, shared.EventEnvironmentRenamed, environmentFacts(e))
+	return e, nil
+}
+
+// AddSystem stands a system in an environment: the one that has the name,
+// its case aside, or a new one.
+func (s *Service) AddSystem(ctx context.Context, tenantID, id uuid.UUID, rawName string) (*System, error) {
+	name, err := cleanName(rawName)
+	if err != nil {
+		return nil, err
+	}
+	var system *System
+	_, err = s.change(ctx, tenantID, id, func(ctx context.Context, db bun.IDB, _ *Environment) (err error) {
+		if system, err = s.d.Repo.SystemNamed(ctx, db, tenantID, name); err != nil {
+			return err
+		}
+		return s.d.Repo.Stand(ctx, db, id, system.ID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.emit(ctx, shared.EventEnvironmentSystemAdded, standingFacts(id, system.ID))
+	return system, nil
+}
+
+// RenameSystem gives a system another name, in every environment it stands in.
+func (s *Service) RenameSystem(ctx context.Context, tenantID, id uuid.UUID, rawName string) (system *System, err error) {
+	name, err := cleanName(rawName)
+	if err != nil {
+		return nil, err
+	}
+	err = s.d.InTx(ctx, func(ctx context.Context, db bun.IDB) error {
+		system, err = s.d.Repo.RenameSystem(ctx, db, tenantID, id, name)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.emit(ctx, shared.EventSystemRenamed, map[string]any{"system_id": id.String(), "name": name})
+	return system, nil
+}
+
+// change does something to an environment that is there, in one transaction.
+func (s *Service) change(
+	ctx context.Context, tenantID, id uuid.UUID,
+	do func(ctx context.Context, db bun.IDB, e *Environment) error,
+) (e *Environment, err error) {
+	err = s.d.InTx(ctx, func(ctx context.Context, db bun.IDB) error {
+		if e, err = s.d.Repo.Get(ctx, db, tenantID, id); err != nil {
+			return err
+		}
+		return do(ctx, db, e)
+	})
+	return e, err
+}
+
+func environmentFacts(e *Environment) map[string]any {
+	return map[string]any{"environment_id": e.ID.String(), "name": e.Name}
+}
+
+func standingFacts(environmentID, systemID uuid.UUID) map[string]any {
+	return map[string]any{"environment_id": environmentID.String(), "system_id": systemID.String()}
+}
+
+// emit tells what was done. The change is committed by now, so a broker
+// that does not answer is logged, not returned as a failed change.
+func (s *Service) emit(ctx context.Context, eventType string, facts map[string]any) {
+	if s.d.Sink == nil {
+		return
+	}
+	_, cid := correlation.Ensure(ctx)
+	env, err := events.NewEnvelope(events.EnvelopeInput{
+		EventType:     eventType,
+		CorrelationID: cid,
+		Payload:       facts,
+		ActorKind:     events.ParticipantComponent,
+		ActorID:       shared.EventActorComponentEnvironments,
+	})
+	if err == nil {
+		err = s.d.Sink.Emit(ctx, env)
+	}
+	if err != nil {
+		s.d.Log.Error("environments: event not sent", slog.String("event", eventType), slog.Any("err", err))
+	}
+}

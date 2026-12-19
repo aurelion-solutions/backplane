@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // codeRe enforces a kebab/snake-friendly slug pattern: starts with
@@ -27,6 +29,10 @@ type CreatePayload struct {
 	// ObjectID makes the system of an estate object found: its addresses
 	// are the hosts of the config, unless the config names some.
 	ObjectID *string `json:"object_id,omitempty"`
+	// EnvironmentID and SystemID make it a module of that system in that
+	// environment. Both or neither; the system must stand there.
+	EnvironmentID *uuid.UUID `json:"environment_id,omitempty"`
+	SystemID      *uuid.UUID `json:"system_id,omitempty"`
 }
 
 // Validate enforces the wire contract before the service layer runs.
@@ -37,6 +43,9 @@ func (p CreatePayload) Validate() error {
 	}
 	if !codeRe.MatchString(p.Code) {
 		return fmt.Errorf("%w: code must match %s", ErrInvalid, codeRe.String())
+	}
+	if (p.EnvironmentID == nil) != (p.SystemID == nil) {
+		return fmt.Errorf("%w: a module names both its environment_id and its system_id", ErrInvalid)
 	}
 	return nil
 }

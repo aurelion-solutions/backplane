@@ -7,21 +7,31 @@ package workflows
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"sort"
 	"strings"
 )
 
 var (
-	templateRe = regexp.MustCompile(`\$\{(args(?:\.[a-zA-Z0-9_]+)+|steps\.[a-z][a-z0-9_]*\.result(?:\.[a-zA-Z0-9_]+)+)\}`)
+	templateRe = regexp.MustCompile(`\$\{(args(?:\.[a-zA-Z0-9_]+)+|steps\.[a-z][a-z0-9_]*\.result(?:\.[a-zA-Z0-9_]+)+|item(?:\.[a-zA-Z0-9_]+)*)\}`)
 	secretRe   = regexp.MustCompile(`\$\{secrets\.([a-zA-Z0-9_]+)\}`)
 )
 
-// scope is what a template reads: what the run was given, and what its
-// steps answered so far.
+// scope is what a template reads: what the run was given, what its steps
+// answered so far, and, in a step of a for_each, the item it is done for.
 type scope struct {
 	args  map[string]any
 	steps map[string]map[string]any
+	item  any
+}
+
+// of is the scope of one item of a for_each: what the steps of the run
+// answered, and what its own steps answered for this item.
+func (s scope) of(item any, own map[string]map[string]any) scope {
+	steps := maps.Clone(s.steps)
+	maps.Copy(steps, own)
+	return scope{args: s.args, steps: steps, item: item}
 }
 
 // eachString calls fn on every string in a value.
@@ -90,9 +100,14 @@ func (s scope) lookup(ref string) (any, error) {
 	head, path, _ := strings.Cut(ref, ".")
 	var v any
 	var ok bool
-	if head == "args" {
+	switch {
+	case head == "item" && path == "":
+		v, ok = s.item, s.item != nil
+	case head == "item":
+		v, ok = at(s.item, path)
+	case head == "args":
 		v, ok = at(s.args, path)
-	} else {
+	default:
 		name, rest, _ := strings.Cut(path, ".")
 		v, ok = at(s.steps[name], strings.TrimPrefix(rest, "result."))
 	}

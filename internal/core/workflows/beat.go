@@ -148,7 +148,8 @@ func unlessStale(err error) error {
 	return err
 }
 
-// forget lets go the runs long over and the workers long unheard.
+// forget lets go the runs long over, but for those to be kept, and the
+// workers long unheard.
 func (s *Service) forget(ctx context.Context) error {
 	now := s.now()
 	if last := s.swept.Load(); now.Sub(time.Unix(last, 0)) < sweepEvery {
