@@ -33,6 +33,9 @@ type Repository interface {
 	RenameSystem(ctx context.Context, db bun.IDB, tenantID, id uuid.UUID, name string) (*System, error)
 	// Stand puts the system in the environment. Returns ErrStandsAlready.
 	Stand(ctx context.Context, db bun.IDB, environmentID, systemID uuid.UUID) error
+	// Unstand takes the system out of the environment. Returns
+	// ErrNotStanding and ErrSystemHasModules.
+	Unstand(ctx context.Context, db bun.IDB, environmentID, systemID uuid.UUID) error
 }
 
 type repository struct{}
@@ -138,7 +141,23 @@ func (r *repository) Stand(ctx context.Context, db bun.IDB, environmentID, syste
 	return err
 }
 
-// breaks says whether err is a breach of the unique index of that name.
+func (r *repository) Unstand(ctx context.Context, db bun.IDB, environmentID, systemID uuid.UUID) error {
+	res, err := db.NewDelete().Model((*standing)(nil)).
+		Where("environment_id = ?", environmentID).Where("system_id = ?", systemID).Exec(ctx)
+	if breaks(err, "fk_applications_standing") {
+		return ErrSystemHasModules
+	}
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return errors.Join(err, ErrNotStanding)
+	}
+	return nil
+}
+
+// breaks says whether err is a breach of the unique index or the
+// constraint of that name.
 func breaks(err error, index string) bool {
 	var pg pgdriver.Error
 	return errors.As(err, &pg) && pg.Field('n') == index

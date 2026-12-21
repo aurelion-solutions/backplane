@@ -21,6 +21,7 @@ func RegisterRoutes(g *echo.Group, svc *Service, tenant uuid.UUID) {
 	g.GET("/environments/:id", h.get)
 	g.PATCH("/environments/:id", h.rename)
 	g.POST("/environments/:id/systems", h.addSystem)
+	g.DELETE("/environments/:id/systems/:systemID", h.removeSystem)
 	g.PATCH("/systems/:id", h.renameSystem)
 }
 
@@ -88,6 +89,21 @@ func (h handlers) addSystem(c echo.Context) error {
 	return c.JSON(http.StatusCreated, s)
 }
 
+func (h handlers) removeSystem(c echo.Context) error {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return fail(c, ErrInvalid)
+	}
+	systemID, err := uuid.Parse(c.Param("systemID"))
+	if err != nil {
+		return fail(c, ErrInvalid)
+	}
+	if err := h.svc.RemoveSystem(c.Request().Context(), h.tenant, id, systemID); err != nil {
+		return fail(c, err)
+	}
+	return c.NoContent(http.StatusNoContent)
+}
+
 func (h handlers) renameSystem(c echo.Context) error {
 	id, name, err := named(c)
 	if err != nil {
@@ -116,9 +132,10 @@ func named(c echo.Context) (uuid.UUID, string, error) {
 func fail(c echo.Context, err error) error {
 	status := http.StatusInternalServerError
 	switch {
-	case errors.Is(err, ErrNotFound), errors.Is(err, ErrSystemNotFound):
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrSystemNotFound), errors.Is(err, ErrNotStanding):
 		status = http.StatusNotFound
-	case errors.Is(err, ErrNameTaken), errors.Is(err, ErrSystemNameTaken), errors.Is(err, ErrStandsAlready):
+	case errors.Is(err, ErrNameTaken), errors.Is(err, ErrSystemNameTaken), errors.Is(err, ErrStandsAlready),
+		errors.Is(err, ErrSystemHasModules):
 		status = http.StatusConflict
 	case errors.Is(err, ErrInvalid):
 		status = http.StatusBadRequest

@@ -6,6 +6,7 @@ package environments
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -23,6 +24,9 @@ import (
 type memRepo struct {
 	environments map[uuid.UUID]*Environment
 	systems      map[uuid.UUID]*System
+	// moduled holds the systems a module of stands in an environment, by
+	// the environment's id and the system's.
+	moduled map[[2]uuid.UUID]bool
 }
 
 func (m *memRepo) List(context.Context, bun.IDB, uuid.UUID) ([]*Environment, error) { return nil, nil }
@@ -79,6 +83,19 @@ func (m *memRepo) Stand(_ context.Context, _ bun.IDB, environmentID, systemID uu
 	return nil
 }
 
+func (m *memRepo) Unstand(_ context.Context, _ bun.IDB, environmentID, systemID uuid.UUID) error {
+	e := m.environments[environmentID]
+	at := slices.IndexFunc(e.Systems, func(s System) bool { return s.ID == systemID })
+	if at < 0 {
+		return ErrNotStanding
+	}
+	if m.moduled[[2]uuid.UUID{environmentID, systemID}] {
+		return ErrSystemHasModules
+	}
+	e.Systems = slices.Delete(e.Systems, at, at+1)
+	return nil
+}
+
 // heard keeps the types of the events sent.
 type heard struct{ types []string }
 
@@ -88,11 +105,61 @@ func (h *heard) Emit(_ context.Context, env events.Envelope) error {
 }
 
 func newService() (*Service, *heard) {
-	repo := &memRepo{environments: map[uuid.UUID]*Environment{}, systems: map[uuid.UUID]*System{}}
+	svc, sink, _ := newServiceOn()
+	return svc, sink
+}
+
+func newServiceOn() (*Service, *heard, *memRepo) {
+	repo := &memRepo{
+		environments: map[uuid.UUID]*Environment{},
+		systems:      map[uuid.UUID]*System{},
+		moduled:      map[[2]uuid.UUID]bool{},
+	}
 	sink := &heard{}
 	return NewService(Deps{Repo: repo, Sink: sink, InTx: func(ctx context.Context, fn func(context.Context, bun.IDB) error) error {
 		return fn(ctx, nil)
-	}}), sink
+	}}), sink, repo
+}
+
+func TestASystemLeavesAnEnvironmentOnlyOnceNoModuleOfItIsThere(t *testing.T) {
+	svc, sink, repo := newServiceOn()
+	ctx, tenant := context.Background(), uuid.New()
+	test, err := svc.Create(ctx, tenant, "Test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prod, err := svc.Create(ctx, tenant, "Prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	billing, err := svc.AddSystem(ctx, tenant, test.ID, "Billing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddSystem(ctx, tenant, prod.ID, "Billing"); err != nil {
+		t.Fatal(err)
+	}
+	repo.moduled[[2]uuid.UUID{test.ID, billing.ID}] = true
+	if err := svc.RemoveSystem(ctx, tenant, test.ID, billing.ID); !errors.Is(err, ErrSystemHasModules) {
+		t.Fatalf("removed with a module there: %v", err)
+	}
+	delete(repo.moduled, [2]uuid.UUID{test.ID, billing.ID})
+	sink.types = nil
+	if err := svc.RemoveSystem(ctx, tenant, test.ID, billing.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := svc.Get(ctx, tenant, test.ID); len(got.Systems) != 0 {
+		t.Errorf("still stands in Test: %v", got.Systems)
+	}
+	if got, _ := svc.Get(ctx, tenant, prod.ID); len(got.Systems) != 1 {
+		t.Errorf("Prod lost it as well: %v", got.Systems)
+	}
+	if err := svc.RemoveSystem(ctx, tenant, test.ID, billing.ID); !errors.Is(err, ErrNotStanding) {
+		t.Errorf("removed twice: %v", err)
+	}
+	if want := []string{"inventory.environment.system_removed"}; !slices.Equal(sink.types, want) {
+		t.Errorf("told %v, want %v", sink.types, want)
+	}
 }
 
 func TestOnlyWhatWasDoneIsTold(t *testing.T) {
@@ -125,7 +192,7 @@ func TestOnlyWhatWasDoneIsTold(t *testing.T) {
 }
 
 func TestEnvironmentsOverHTTP(t *testing.T) {
-	svc, _ := newService()
+	svc, _, repo := newServiceOn()
 	ctx, tenant := context.Background(), uuid.New()
 	prod, err := svc.Create(ctx, tenant, "Prod")
 	if err != nil {
@@ -135,9 +202,11 @@ func TestEnvironmentsOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.AddSystem(ctx, tenant, prod.ID, "CRM"); err != nil {
+	crm, err := svc.AddSystem(ctx, tenant, prod.ID, "CRM")
+	if err != nil {
 		t.Fatal(err)
 	}
+	repo.moduled[[2]uuid.UUID{prod.ID, crm.ID}] = true
 	e := echo.New()
 	RegisterRoutes(e.Group("/api/v0"), svc, tenant)
 	one := "/api/v0/environments/" + prod.ID.String()
@@ -155,6 +224,10 @@ func TestEnvironmentsOverHTTP(t *testing.T) {
 		{http.MethodPost, one + "/systems", `{"name":"BILLING"}`, http.StatusConflict},
 		{http.MethodPatch, system, `{"name":"crm"}`, http.StatusConflict},
 		{http.MethodPatch, system, `{"name":"Charging"}`, http.StatusOK},
+		{http.MethodDelete, one + "/systems/" + crm.ID.String(), "", http.StatusConflict},
+		{http.MethodDelete, one + "/systems/" + billing.ID.String(), "", http.StatusNoContent},
+		{http.MethodDelete, one + "/systems/" + billing.ID.String(), "", http.StatusNotFound},
+		{http.MethodDelete, one + "/systems/x", "", http.StatusBadRequest},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)

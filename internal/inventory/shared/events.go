@@ -84,10 +84,11 @@ const (
 	EventTeamUpdated = "inventory.team.updated"
 	EventTeamDeleted = "inventory.team.deleted"
 
-	EventEnvironmentCreated     = "inventory.environment.created"
-	EventEnvironmentRenamed     = "inventory.environment.renamed"
-	EventEnvironmentSystemAdded = "inventory.environment.system_added"
-	EventSystemRenamed          = "inventory.system.renamed"
+	EventEnvironmentCreated       = "inventory.environment.created"
+	EventEnvironmentRenamed       = "inventory.environment.renamed"
+	EventEnvironmentSystemAdded   = "inventory.environment.system_added"
+	EventEnvironmentSystemRemoved = "inventory.environment.system_removed"
+	EventSystemRenamed            = "inventory.system.renamed"
 
 	EventIncidentOpened  = "inventory.incident.opened"
 	EventIncidentMoved   = "inventory.incident.moved"

@@ -24,6 +24,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 #### Environments
 
 - `inventory/environments`: the environments a customer runs and the systems that stand in each, the same for every product. `/environments`, `/environments/{id}/systems` and `PATCH /systems/{id}`; events `inventory.environment.*` and `inventory.system.renamed`. Migration `20261217120000_environments`.
+- `DELETE /environments/{id}/systems/{systemID}` takes a system out of an environment, 409 while a module of it is there; the system stays in the other environments. Event `inventory.environment.system_removed`. A module now has to be of a system that stands in its environment. Migration `20261221100000_modules_stand`.
 
 #### Access by rules, carried out
 

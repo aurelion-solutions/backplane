@@ -139,6 +139,19 @@ func (s *Service) AddSystem(ctx context.Context, tenantID, id uuid.UUID, rawName
 	return system, nil
 }
 
+// RemoveSystem takes a system out of an environment once no module of it
+// is there. The system stays, in the other environments it stands in.
+func (s *Service) RemoveSystem(ctx context.Context, tenantID, id, systemID uuid.UUID) error {
+	_, err := s.change(ctx, tenantID, id, func(ctx context.Context, db bun.IDB, _ *Environment) error {
+		return s.d.Repo.Unstand(ctx, db, id, systemID)
+	})
+	if err != nil {
+		return err
+	}
+	s.emit(ctx, shared.EventEnvironmentSystemRemoved, standingFacts(id, systemID))
+	return nil
+}
+
 // RenameSystem gives a system another name, in every environment it stands in.
 func (s *Service) RenameSystem(ctx context.Context, tenantID, id uuid.UUID, rawName string) (system *System, err error) {
 	name, err := cleanName(rawName)
