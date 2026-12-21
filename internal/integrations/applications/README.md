@@ -13,25 +13,28 @@ operation and is online; the choosing lives in
 [connectors/tasks](../connectors/tasks/). The task carries the
 application's whole input: its `config`, with its secrets laid over it.
 
-An Application is a **module**: one part of a system, with its own
-address and its own sign-in. A system is the umbrella — CGRateS, an
-ERP — and is kept by [environments](../../inventory/environments/); a
-module of it names the environment and the system it stands in. A
-product reaches a module through it: Mint's stand of a billing is the
-billing's module in an environment.
+An Application may be an **instance of a module**: one deployment of a
+part of a system in an environment, with its own address and its own
+sign-in. The system (DBSS) and its modules (Optima, TC) are kept by
+[environments](../../inventory/environments/); an instance names the
+environment and the module, and is given the module's system. One
+environment may hold several instances of one module, blue and green. A
+product reaches a module through its instance: Mint's stand of a CRM is
+the CRM's instance in an environment.
 
 ## The entity
 
 | Field | Meaning |
 |---|---|
-| `name` | Human label (1..255 chars). |
+| `name` | Human label (1..255 chars); not unique. |
 | `code` | Stable machine identifier, unique, pattern-validated. The unique key clients pin to. |
 | `config` | The open half of a task's input, a JSON object: an address, a port, a user name. Shown by every read. |
 | `secrets` | The secret half: a password, a key, a token. Written on create and update, kept by the secret manager under `applications/<id>`, never answered back. |
 | `has_secrets` | Whether there are secrets kept. |
 | `required_connector_tags` | The tags a connector must carry, every one of them, to be sent this application's tasks. With none, no connector is. Trimmed, kept once, at most 32 of 64 characters each. |
 | `is_active` | Whether the application is in service. Decommission flips it false. |
-| `environment_id`, `system_id` | The environment and the system it is a module of; both or neither. The system must stand in that environment. |
+| `environment_id`, `module_id` | The environment and the module it is an instance of; both or neither. The module's system must stand in that environment. |
+| `system_id` | The system of its module; set by the platform. |
 | `owner` | Accountable party (email / team handle), nullable. Carried as **inventory data**, not UI-managed config — findings on this application's accounts inherit it for routing. |
 
 The snake_case JSON wire shape is locked: `aurelion-engineering-studio`
@@ -69,7 +72,7 @@ Mounted under `/api/v0`:
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/applications` | List all, ordered by name. `?modules=true` lists only modules; `&environment=` and `&system=` narrow them. |
+| GET | `/applications` | List all, ordered by name. `?modules=true` lists only instances of modules; `&environment=`, `&system=` and `&module=` narrow them. |
 | POST | `/applications` | Create. 400 on an invalid payload, 409 on duplicate code. |
 | PATCH | `/applications/:id` | Partial update. |
 | DELETE | `/applications/:id` | Hard delete, with its secrets. |

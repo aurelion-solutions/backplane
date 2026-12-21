@@ -89,16 +89,18 @@ func targetError(c echo.Context, err error) error {
 }
 
 // listHandler lists every application; with ?modules=true, or an
-// ?environment= or a ?system=, only the modules of those.
+// ?environment=, a ?system= or a ?module=, only the instances of
+// modules of those.
 func listHandler(svc *Service) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		env, envErr := optionalID(c.QueryParam("environment"))
 		system, sysErr := optionalID(c.QueryParam("system"))
-		if err := errors.Join(envErr, sysErr); err != nil {
+		module, modErr := optionalID(c.QueryParam("module"))
+		if err := errors.Join(envErr, sysErr, modErr); err != nil {
 			return c.JSON(http.StatusBadRequest, errorBody(err))
 		}
-		if env != nil || system != nil || c.QueryParam("modules") == "true" {
-			apps, err := svc.Modules(c.Request().Context(), env, system)
+		if env != nil || system != nil || module != nil || c.QueryParam("modules") == "true" {
+			apps, err := svc.Modules(c.Request().Context(), env, system, module)
 			if err != nil {
 				return c.JSON(http.StatusInternalServerError, errorBody(err))
 			}

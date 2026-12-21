@@ -169,6 +169,64 @@ func (s *Service) RenameSystem(ctx context.Context, tenantID, id uuid.UUID, rawN
 	return system, nil
 }
 
+// AddModule makes a part of a system, the same one in every environment
+// the system stands in.
+func (s *Service) AddModule(ctx context.Context, tenantID, systemID uuid.UUID, rawName string) (*Module, error) {
+	name, err := cleanName(rawName)
+	if err != nil {
+		return nil, err
+	}
+	now := s.d.Now()
+	m := &Module{ID: uuid.New(), SystemID: systemID, Name: name, CreatedAt: now, UpdatedAt: now}
+	err = s.d.InTx(ctx, func(ctx context.Context, db bun.IDB) error { return s.d.Repo.SaveModule(ctx, db, tenantID, m) })
+	if err != nil {
+		return nil, err
+	}
+	s.emit(ctx, shared.EventModuleAdded, moduleFacts(m))
+	return m, nil
+}
+
+// RenameModule gives a module another name, in every environment.
+func (s *Service) RenameModule(ctx context.Context, tenantID, id uuid.UUID, rawName string) (m *Module, err error) {
+	name, err := cleanName(rawName)
+	if err != nil {
+		return nil, err
+	}
+	err = s.d.InTx(ctx, func(ctx context.Context, db bun.IDB) error {
+		if m, err = s.d.Repo.Module(ctx, db, tenantID, id); err != nil {
+			return err
+		}
+		m.Name, m.UpdatedAt = name, s.d.Now()
+		return s.d.Repo.SaveModule(ctx, db, tenantID, m)
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.emit(ctx, shared.EventModuleRenamed, moduleFacts(m))
+	return m, nil
+}
+
+// RemoveModule removes a module once no instance of it stands anywhere.
+func (s *Service) RemoveModule(ctx context.Context, tenantID, id uuid.UUID) error {
+	err := s.d.InTx(ctx, func(ctx context.Context, db bun.IDB) error {
+		return s.d.Repo.DeleteModule(ctx, db, tenantID, id)
+	})
+	if err != nil {
+		return err
+	}
+	s.emit(ctx, shared.EventModuleRemoved, map[string]any{"module_id": id.String()})
+	return nil
+}
+
+// ModuleOf returns a module, and so the system it is a part of.
+func (s *Service) ModuleOf(ctx context.Context, tenantID, id uuid.UUID) (m *Module, err error) {
+	err = s.d.InTx(ctx, func(ctx context.Context, db bun.IDB) error {
+		m, err = s.d.Repo.Module(ctx, db, tenantID, id)
+		return err
+	})
+	return m, err
+}
+
 // change does something to an environment that is there, in one transaction.
 func (s *Service) change(
 	ctx context.Context, tenantID, id uuid.UUID,
@@ -185,6 +243,10 @@ func (s *Service) change(
 
 func environmentFacts(e *Environment) map[string]any {
 	return map[string]any{"environment_id": e.ID.String(), "name": e.Name}
+}
+
+func moduleFacts(m *Module) map[string]any {
+	return map[string]any{"module_id": m.ID.String(), "system_id": m.SystemID.String(), "name": m.Name}
 }
 
 func standingFacts(environmentID, systemID uuid.UUID) map[string]any {

@@ -823,8 +823,9 @@ func (m modulesForSteps) Open(ctx context.Context, ref string) (map[string]any, 
 	}, nil
 }
 
-// placesAdapter tells applications whether a system stands in an
-// environment, so a module is made only of a system where it stands.
+// placesAdapter tells applications which system a module is of, and
+// whether it stands in an environment, so an instance stands only where
+// its system does.
 type placesAdapter struct {
 	svc    *environments.Service
 	tenant uuid.UUID
@@ -832,6 +833,17 @@ type placesAdapter struct {
 
 func (a placesAdapter) Stands(ctx context.Context, environmentID, systemID uuid.UUID) (bool, error) {
 	return a.svc.Stands(ctx, a.tenant, environmentID, systemID)
+}
+
+func (a placesAdapter) SystemOf(ctx context.Context, moduleID uuid.UUID) (uuid.UUID, error) {
+	m, err := a.svc.ModuleOf(ctx, a.tenant, moduleID)
+	if errors.Is(err, environments.ErrModuleNotFound) {
+		return uuid.Nil, fmt.Errorf("%w: no module %s", applications.ErrInvalid, moduleID)
+	}
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return m.SystemID, nil
 }
 
 // matchingAdapter bridges applications → connectors.

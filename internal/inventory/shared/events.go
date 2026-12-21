@@ -89,6 +89,9 @@ const (
 	EventEnvironmentSystemAdded   = "inventory.environment.system_added"
 	EventEnvironmentSystemRemoved = "inventory.environment.system_removed"
 	EventSystemRenamed            = "inventory.system.renamed"
+	EventModuleAdded              = "inventory.module.added"
+	EventModuleRenamed            = "inventory.module.renamed"
+	EventModuleRemoved            = "inventory.module.removed"
 
 	EventIncidentOpened  = "inventory.incident.opened"
 	EventIncidentMoved   = "inventory.incident.moved"

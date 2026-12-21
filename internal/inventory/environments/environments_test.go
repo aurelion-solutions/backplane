@@ -27,6 +27,41 @@ type memRepo struct {
 	// moduled holds the systems a module of stands in an environment, by
 	// the environment's id and the system's.
 	moduled map[[2]uuid.UUID]bool
+	modules map[uuid.UUID]*Module
+	// instanced holds the modules an instance of stands somewhere.
+	instanced map[uuid.UUID]bool
+}
+
+func (m *memRepo) Module(_ context.Context, _ bun.IDB, _, id uuid.UUID) (*Module, error) {
+	if mo, ok := m.modules[id]; ok {
+		read := *mo
+		return &read, nil
+	}
+	return nil, ErrModuleNotFound
+}
+
+func (m *memRepo) SaveModule(_ context.Context, _ bun.IDB, _ uuid.UUID, mo *Module) error {
+	if _, ok := m.systems[mo.SystemID]; !ok {
+		return ErrSystemNotFound
+	}
+	for _, other := range m.modules {
+		if other.ID != mo.ID && other.SystemID == mo.SystemID && strings.EqualFold(other.Name, mo.Name) {
+			return ErrModuleNameTaken
+		}
+	}
+	m.modules[mo.ID] = mo
+	return nil
+}
+
+func (m *memRepo) DeleteModule(_ context.Context, _ bun.IDB, _, id uuid.UUID) error {
+	if _, ok := m.modules[id]; !ok {
+		return ErrModuleNotFound
+	}
+	if m.instanced[id] {
+		return ErrModuleHasInstances
+	}
+	delete(m.modules, id)
+	return nil
 }
 
 func (m *memRepo) List(context.Context, bun.IDB, uuid.UUID) ([]*Environment, error) { return nil, nil }
@@ -114,6 +149,8 @@ func newServiceOn() (*Service, *heard, *memRepo) {
 		environments: map[uuid.UUID]*Environment{},
 		systems:      map[uuid.UUID]*System{},
 		moduled:      map[[2]uuid.UUID]bool{},
+		modules:      map[uuid.UUID]*Module{},
+		instanced:    map[uuid.UUID]bool{},
 	}
 	sink := &heard{}
 	return NewService(Deps{Repo: repo, Sink: sink, InTx: func(ctx context.Context, fn func(context.Context, bun.IDB) error) error {
@@ -158,6 +195,41 @@ func TestASystemLeavesAnEnvironmentOnlyOnceNoModuleOfItIsThere(t *testing.T) {
 		t.Errorf("removed twice: %v", err)
 	}
 	if want := []string{"inventory.environment.system_removed"}; !slices.Equal(sink.types, want) {
+		t.Errorf("told %v, want %v", sink.types, want)
+	}
+}
+
+func TestAModuleIsOneOfASystemAndGoesOnlyOnceNoInstanceOfItStands(t *testing.T) {
+	svc, sink, repo := newServiceOn()
+	ctx, tenant := context.Background(), uuid.New()
+	lvt3, err := svc.Create(ctx, tenant, "LVT3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbss, err := svc.AddSystem(ctx, tenant, lvt3.ID, "DBSS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	optima, err := svc.AddModule(ctx, tenant, dbss.ID, "Optima")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddModule(ctx, tenant, dbss.ID, "optima"); !errors.Is(err, ErrModuleNameTaken) {
+		t.Errorf("two modules of one system have one name: %v", err)
+	}
+	if _, err := svc.AddModule(ctx, tenant, uuid.New(), "Optima"); !errors.Is(err, ErrSystemNotFound) {
+		t.Errorf("a module of no system: %v", err)
+	}
+	repo.instanced[optima.ID] = true
+	if err := svc.RemoveModule(ctx, tenant, optima.ID); !errors.Is(err, ErrModuleHasInstances) {
+		t.Fatalf("removed with an instance standing: %v", err)
+	}
+	delete(repo.instanced, optima.ID)
+	sink.types = nil
+	if err := svc.RemoveModule(ctx, tenant, optima.ID); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"inventory.module.removed"}; !slices.Equal(sink.types, want) {
 		t.Errorf("told %v, want %v", sink.types, want)
 	}
 }
@@ -207,6 +279,12 @@ func TestEnvironmentsOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo.moduled[[2]uuid.UUID{prod.ID, crm.ID}] = true
+	optima, err := svc.AddModule(ctx, tenant, crm.ID, "Optima")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.instanced[optima.ID] = true
+	module := "/api/v0/modules/" + optima.ID.String()
 	e := echo.New()
 	RegisterRoutes(e.Group("/api/v0"), svc, tenant)
 	one := "/api/v0/environments/" + prod.ID.String()
@@ -228,6 +306,13 @@ func TestEnvironmentsOverHTTP(t *testing.T) {
 		{http.MethodDelete, one + "/systems/" + billing.ID.String(), "", http.StatusNoContent},
 		{http.MethodDelete, one + "/systems/" + billing.ID.String(), "", http.StatusNotFound},
 		{http.MethodDelete, one + "/systems/x", "", http.StatusBadRequest},
+		{http.MethodPost, "/api/v0/systems/" + crm.ID.String() + "/modules", `{"name":"OPTIMA"}`, http.StatusConflict},
+		{http.MethodPost, "/api/v0/systems/" + crm.ID.String() + "/modules", `{"name":"TC"}`, http.StatusCreated},
+		{http.MethodPost, "/api/v0/systems/" + uuid.NewString() + "/modules", `{"name":"TC"}`, http.StatusNotFound},
+		{http.MethodPatch, module, `{"name":"tc"}`, http.StatusConflict},
+		{http.MethodPatch, module, `{"name":"Optima 2"}`, http.StatusOK},
+		{http.MethodDelete, module, "", http.StatusConflict},
+		{http.MethodDelete, "/api/v0/modules/" + uuid.NewString(), "", http.StatusNotFound},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)

@@ -35,6 +35,25 @@ type System struct {
 	ID       uuid.UUID `bun:"id,pk,type:uuid"             json:"id"`
 	TenantID uuid.UUID `bun:"tenant_id,type:uuid,notnull" json:"-"`
 	Name     string    `bun:"name,notnull"                json:"name"`
+
+	// Modules are its parts, the same in every environment, by name; the
+	// repository fills them on every read of an environment, and leaves
+	// them out of what a change of a system answers.
+	Modules []Module `bun:"-" json:"modules,omitempty"`
+}
+
+// Module is a part of a system, the same one in every environment it
+// stands in: Optima of DBSS. What stands in an environment is an
+// instance of it — an application — as many as are deployed there. Its
+// name is unique in the system, its case aside.
+type Module struct {
+	bun.BaseModel `bun:"table:modules,alias:mo"`
+
+	ID        uuid.UUID `bun:"id,pk,type:uuid"             json:"id"`
+	SystemID  uuid.UUID `bun:"system_id,type:uuid,notnull" json:"system_id"`
+	Name      string    `bun:"name,notnull"                json:"name"`
+	CreatedAt time.Time `bun:"created_at,notnull"          json:"created_at"`
+	UpdatedAt time.Time `bun:"updated_at,notnull"          json:"updated_at"`
 }
 
 // standing puts a system in an environment.

@@ -47,34 +47,42 @@ type Service struct {
 	now     func() time.Time
 }
 
-// Places says whether a system stands in an environment: a module is
-// only of a system where it stands.
+// Places says where an instance of a module may stand: it gives the
+// module's system, and whether that system stands in the environment.
+// An unknown module is ErrInvalid.
 type Places interface {
+	SystemOf(ctx context.Context, moduleID uuid.UUID) (uuid.UUID, error)
 	Stands(ctx context.Context, environmentID, systemID uuid.UUID) (bool, error)
 }
 
-// WithPlaces lets applications be modules of systems in environments.
+// WithPlaces lets applications be instances of modules in environments.
 func (s *Service) WithPlaces(places Places) *Service {
 	s.places = places
 	return s
 }
 
-// module checks that the system stands in the environment.
-func (s *Service) module(ctx context.Context, environmentID, systemID *uuid.UUID) error {
+// instance gives the system of the module, once it stands in the
+// environment; nil for no instance.
+func (s *Service) instance(ctx context.Context, environmentID, moduleID *uuid.UUID) (*uuid.UUID, error) {
 	if environmentID == nil {
-		return nil
+		return nil, nil
 	}
 	if s.places == nil {
-		return fmt.Errorf("%w: no environments here to make a module in", ErrInvalid)
+		return nil, fmt.Errorf("%w: no environments here to stand an instance in", ErrInvalid)
 	}
-	ok, err := s.places.Stands(ctx, *environmentID, *systemID)
+	systemID, err := s.places.SystemOf(ctx, *moduleID)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	ok, err := s.places.Stands(ctx, *environmentID, systemID)
+	if err != nil {
+		return nil, err
 	}
 	if !ok {
-		return fmt.Errorf("%w: system %s does not stand in environment %s", ErrInvalid, systemID, environmentID)
+		return nil, fmt.Errorf("%w: system %s of module %s does not stand in environment %s",
+			ErrInvalid, systemID, moduleID, environmentID)
 	}
-	return nil
+	return &systemID, nil
 }
 
 // Objects says where an estate object a system is made of is reached:
@@ -171,10 +179,11 @@ func (s *Service) Create(ctx context.Context, in CreatePayload) (*Application, e
 	if in.IsActive != nil {
 		app.IsActive = *in.IsActive
 	}
-	if err := s.module(ctx, in.EnvironmentID, in.SystemID); err != nil {
+	systemID, err := s.instance(ctx, in.EnvironmentID, in.ModuleID)
+	if err != nil {
 		return nil, err
 	}
-	app.EnvironmentID, app.SystemID = in.EnvironmentID, in.SystemID
+	app.EnvironmentID, app.ModuleID, app.SystemID = in.EnvironmentID, in.ModuleID, systemID
 	if in.ObjectID != nil {
 		if err := s.fromObject(ctx, *in.ObjectID, app.Config); err != nil {
 			return nil, err
@@ -209,9 +218,10 @@ func (s *Service) List(ctx context.Context) ([]*Application, error) {
 	return s.repo.List(ctx)
 }
 
-// Modules returns the applications that are modules, of that
-// environment and of that system when they are given, ordered by name.
-func (s *Service) Modules(ctx context.Context, environmentID, systemID *uuid.UUID) ([]*Application, error) {
+// Modules returns the applications that are instances of modules, of
+// that environment, system and module when they are given, ordered by
+// name.
+func (s *Service) Modules(ctx context.Context, environmentID, systemID, moduleID *uuid.UUID) ([]*Application, error) {
 	all, err := s.repo.List(ctx)
 	if err != nil {
 		return nil, err
@@ -220,7 +230,8 @@ func (s *Service) Modules(ctx context.Context, environmentID, systemID *uuid.UUI
 	for _, a := range all {
 		if a.EnvironmentID == nil ||
 			environmentID != nil && *a.EnvironmentID != *environmentID ||
-			systemID != nil && *a.SystemID != *systemID {
+			systemID != nil && *a.SystemID != *systemID ||
+			moduleID != nil && *a.ModuleID != *moduleID {
 			continue
 		}
 		out = append(out, a)

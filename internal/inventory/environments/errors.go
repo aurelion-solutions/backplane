@@ -21,9 +21,17 @@ var (
 	ErrStandsAlready = errors.New("environments: the system is in this environment already")
 	// ErrNotStanding is returned when the system is not in the environment.
 	ErrNotStanding = errors.New("environments: the system is not in this environment")
-	// ErrSystemHasModules is returned when a module of the system is in the
-	// environment: it goes first.
-	ErrSystemHasModules = errors.New("environments: a module of the system is in this environment")
+	// ErrSystemHasModules is returned when an instance of a module of the
+	// system stands in the environment: it goes first.
+	ErrSystemHasModules = errors.New("environments: an instance of a module of the system is in this environment")
+	// ErrModuleNotFound is returned when no module matches.
+	ErrModuleNotFound = errors.New("environments: module not found")
+	// ErrModuleNameTaken is returned when another module of the system has
+	// the name, its case aside.
+	ErrModuleNameTaken = errors.New("environments: the system has another module of this name")
+	// ErrModuleHasInstances is returned when an instance of the module
+	// stands somewhere: it goes first.
+	ErrModuleHasInstances = errors.New("environments: an instance of the module stands in an environment")
 	// ErrInvalid is returned when a field is malformed.
 	ErrInvalid = errors.New("environments: invalid")
 )

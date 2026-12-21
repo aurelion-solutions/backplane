@@ -20,6 +20,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 - An application may be a module of a system in an environment: `environment_id` and `system_id` on `POST /applications`; `GET /applications?modules=true&environment=&system=`. Migration `20261218100000_modules`.
 - A product's action may `opens` args: the worker that claims the step is given each named module, its secrets laid over its config. The step keeps only the module's id.
+- Three levels: a system is made of modules, the same in every environment (`POST /systems/{id}/modules`, `PATCH`/`DELETE /modules/{id}`, `modules` of each system in `GET /environments`); an application with `environment_id` and `module_id` is an instance of a module, several of one module may stand in one environment. An application's `name` is no longer unique. `?module=` on `GET /applications`. Events `inventory.module.added`, `.renamed`, `.removed`. Migration `20261221120000_modules` makes a module of every instance there is, its name without the «in <environment>».
 
 #### Environments
 

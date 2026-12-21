@@ -36,6 +36,16 @@ type Repository interface {
 	// Unstand takes the system out of the environment. Returns
 	// ErrNotStanding and ErrSystemHasModules.
 	Unstand(ctx context.Context, db bun.IDB, environmentID, systemID uuid.UUID) error
+
+	// Module returns a module of a system of the tenant. Returns
+	// ErrModuleNotFound.
+	Module(ctx context.Context, db bun.IDB, tenantID, id uuid.UUID) (*Module, error)
+	// SaveModule inserts the module or stores its new name. Returns
+	// ErrSystemNotFound and ErrModuleNameTaken.
+	SaveModule(ctx context.Context, db bun.IDB, tenantID uuid.UUID, m *Module) error
+	// DeleteModule removes a module. Returns ErrModuleNotFound and
+	// ErrModuleHasInstances.
+	DeleteModule(ctx context.Context, db bun.IDB, tenantID, id uuid.UUID) error
 }
 
 type repository struct{}
@@ -88,9 +98,29 @@ func fillSystems(ctx context.Context, db bun.IDB, environments []*Environment) e
 	if err != nil {
 		return err
 	}
+	systemIDs := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		systemIDs = append(systemIDs, row.ID)
+	}
+	modules := map[uuid.UUID][]Module{}
+	if len(systemIDs) > 0 {
+		var all []Module
+		err := db.NewSelect().Model(&all).Where("system_id IN (?)", bun.List(systemIDs)).
+			OrderExpr("lower(name)").Scan(ctx)
+		if err != nil {
+			return err
+		}
+		for _, m := range all {
+			modules[m.SystemID] = append(modules[m.SystemID], m)
+		}
+	}
 	for _, row := range rows {
 		e := byID[row.EnvironmentID]
-		e.Systems = append(e.Systems, System{ID: row.ID, TenantID: e.TenantID, Name: row.Name})
+		own := modules[row.ID]
+		if own == nil {
+			own = []Module{}
+		}
+		e.Systems = append(e.Systems, System{ID: row.ID, TenantID: e.TenantID, Name: row.Name, Modules: own})
 	}
 	return nil
 }
@@ -154,6 +184,49 @@ func (r *repository) Unstand(ctx context.Context, db bun.IDB, environmentID, sys
 		return errors.Join(err, ErrNotStanding)
 	}
 	return nil
+}
+
+func (r *repository) Module(ctx context.Context, db bun.IDB, tenantID, id uuid.UUID) (*Module, error) {
+	m := new(Module)
+	err := db.NewSelect().Model(m).
+		Where("mo.id = ?", id).
+		Where("EXISTS (SELECT 1 FROM systems s WHERE s.id = mo.system_id AND s.tenant_id = ?)", tenantID).
+		Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrModuleNotFound
+	}
+	return m, err
+}
+
+func (r *repository) SaveModule(ctx context.Context, db bun.IDB, tenantID uuid.UUID, m *Module) error {
+	n, err := db.NewSelect().Table("systems").Where("id = ?", m.SystemID).Where("tenant_id = ?", tenantID).Count(ctx)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrSystemNotFound
+	}
+	_, err = db.NewInsert().
+		Model(m).
+		On("CONFLICT (id) DO UPDATE").
+		Set("name = EXCLUDED.name").
+		Set("updated_at = EXCLUDED.updated_at").
+		Exec(ctx)
+	if breaks(err, "uq_modules_name") {
+		return ErrModuleNameTaken
+	}
+	return err
+}
+
+func (r *repository) DeleteModule(ctx context.Context, db bun.IDB, tenantID, id uuid.UUID) error {
+	if _, err := r.Module(ctx, db, tenantID, id); err != nil {
+		return err
+	}
+	_, err := db.NewDelete().Model((*Module)(nil)).Where("id = ?", id).Exec(ctx)
+	if breaks(err, "fk_applications_module") {
+		return ErrModuleHasInstances
+	}
+	return err
 }
 
 // breaks says whether err is a breach of the unique index or the

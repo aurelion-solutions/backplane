@@ -47,10 +47,12 @@ type Application struct {
 	// ObjectID is the estate object the system was made of: the VM, the
 	// host or the device it is. null for one made from nothing found.
 	ObjectID *string `bun:"object_id"                  json:"object_id"`
-	// EnvironmentID and SystemID make it a module of that system in that
-	// environment: a part of it with an address and a way in of its own.
-	// Both or neither.
+	// EnvironmentID and ModuleID make it an instance of that module in
+	// that environment: one deployment of it, with an address and a way
+	// in of its own; there may be several, blue and green. SystemID is
+	// the module's system. All three or none.
 	EnvironmentID *uuid.UUID `bun:"environment_id,type:uuid" json:"environment_id"`
+	ModuleID      *uuid.UUID `bun:"module_id,type:uuid"      json:"module_id"`
 	SystemID      *uuid.UUID `bun:"system_id,type:uuid"      json:"system_id"`
 	CreatedAt     time.Time  `bun:"created_at,notnull"         json:"created_at"`
 	UpdatedAt     time.Time  `bun:"updated_at,notnull"         json:"updated_at"`

@@ -23,6 +23,9 @@ func RegisterRoutes(g *echo.Group, svc *Service, tenant uuid.UUID) {
 	g.POST("/environments/:id/systems", h.addSystem)
 	g.DELETE("/environments/:id/systems/:systemID", h.removeSystem)
 	g.PATCH("/systems/:id", h.renameSystem)
+	g.POST("/systems/:id/modules", h.addModule)
+	g.PATCH("/modules/:id", h.renameModule)
+	g.DELETE("/modules/:id", h.removeModule)
 }
 
 type handlers struct {
@@ -116,6 +119,41 @@ func (h handlers) renameSystem(c echo.Context) error {
 	return c.JSON(http.StatusOK, s)
 }
 
+func (h handlers) addModule(c echo.Context) error {
+	id, name, err := named(c)
+	if err != nil {
+		return fail(c, err)
+	}
+	m, err := h.svc.AddModule(c.Request().Context(), h.tenant, id, name)
+	if err != nil {
+		return fail(c, err)
+	}
+	return c.JSON(http.StatusCreated, m)
+}
+
+func (h handlers) renameModule(c echo.Context) error {
+	id, name, err := named(c)
+	if err != nil {
+		return fail(c, err)
+	}
+	m, err := h.svc.RenameModule(c.Request().Context(), h.tenant, id, name)
+	if err != nil {
+		return fail(c, err)
+	}
+	return c.JSON(http.StatusOK, m)
+}
+
+func (h handlers) removeModule(c echo.Context) error {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return fail(c, ErrInvalid)
+	}
+	if err := h.svc.RemoveModule(c.Request().Context(), h.tenant, id); err != nil {
+		return fail(c, err)
+	}
+	return c.NoContent(http.StatusNoContent)
+}
+
 // named reads a request that gives what the path names by id a name.
 func named(c echo.Context) (uuid.UUID, string, error) {
 	id, err := uuid.Parse(c.Param("id"))
@@ -132,10 +170,11 @@ func named(c echo.Context) (uuid.UUID, string, error) {
 func fail(c echo.Context, err error) error {
 	status := http.StatusInternalServerError
 	switch {
-	case errors.Is(err, ErrNotFound), errors.Is(err, ErrSystemNotFound), errors.Is(err, ErrNotStanding):
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrSystemNotFound), errors.Is(err, ErrNotStanding),
+		errors.Is(err, ErrModuleNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, ErrNameTaken), errors.Is(err, ErrSystemNameTaken), errors.Is(err, ErrStandsAlready),
-		errors.Is(err, ErrSystemHasModules):
+		errors.Is(err, ErrSystemHasModules), errors.Is(err, ErrModuleNameTaken), errors.Is(err, ErrModuleHasInstances):
 		status = http.StatusConflict
 	case errors.Is(err, ErrInvalid):
 		status = http.StatusBadRequest
