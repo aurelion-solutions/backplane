@@ -5,6 +5,7 @@
 package workflows
 
 import (
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -168,4 +169,21 @@ type Fire struct {
 
 	Workflow string    `bun:"workflow,pk"`
 	At       time.Time `bun:"at"`
+}
+
+// Viewer is whose workflows a request may see and run: a product those
+// shown to it, the platform's own clients — Engineering Studio, the CLI,
+// break-glass — every one. The zero Viewer sees none.
+type Viewer struct {
+	Product string
+	All     bool
+}
+
+// Everyone is the platform's own view: every workflow and run.
+var Everyone = Viewer{All: true}
+
+// sees says whether a workflow or a run shown to these products is the
+// viewer's to see.
+func (v Viewer) sees(products []string) bool {
+	return v.All || (v.Product != "" && slices.Contains(products, v.Product))
 }

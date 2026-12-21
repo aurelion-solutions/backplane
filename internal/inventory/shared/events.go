@@ -92,6 +92,7 @@ const (
 	EventModuleAdded              = "inventory.module.added"
 	EventModuleRenamed            = "inventory.module.renamed"
 	EventModuleRemoved            = "inventory.module.removed"
+	EventResourcesSet             = "inventory.resources.set"
 
 	EventIncidentOpened  = "inventory.incident.opened"
 	EventIncidentMoved   = "inventory.incident.moved"

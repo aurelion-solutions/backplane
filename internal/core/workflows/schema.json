@@ -23,6 +23,12 @@
         "args": { "type": ["object", "null"], "description": "What a run is given, as a JSON Schema. Left out, a run is given nothing." },
         "triggers": { "type": ["array", "null"], "items": { "$ref": "#/$defs/trigger" }, "description": "What starts a run by itself. Anyone may start one by hand." },
         "keep_runs": { "type": "boolean", "default": false, "description": "Its runs are never cleared away. Left out, a run is forgotten 30 days after it ends." },
+        "shown_to": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "description": "Products that see it and start it besides those whose actions it calls, by their client: a platform's workflow a product asks for, as [lens]."
+        },
         "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } }
       }
     }

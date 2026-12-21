@@ -122,7 +122,7 @@ func createHandler(svc *Service) echo.HandlerFunc {
 		}
 		app, err := svc.Create(c.Request().Context(), in)
 		switch {
-		case errors.Is(err, ErrCodeAlreadyExists), errors.Is(err, ErrObjectLinked):
+		case errors.Is(err, ErrCodeAlreadyExists), errors.Is(err, ErrObjectLinked), errors.Is(err, ErrNameTaken):
 			return c.JSON(http.StatusConflict, errorBody(err))
 		case errors.Is(err, ErrInvalid):
 			return c.JSON(http.StatusBadRequest, errorBody(err))
@@ -147,7 +147,7 @@ func patchHandler(svc *Service) echo.HandlerFunc {
 		switch {
 		case errors.Is(err, ErrNotFound):
 			return c.JSON(http.StatusNotFound, errorBody(err))
-		case errors.Is(err, ErrCodeAlreadyExists):
+		case errors.Is(err, ErrCodeAlreadyExists), errors.Is(err, ErrNameTaken):
 			return c.JSON(http.StatusConflict, errorBody(err))
 		case errors.Is(err, ErrInvalid), errors.Is(err, ErrNoFields):
 			return c.JSON(http.StatusBadRequest, errorBody(err))

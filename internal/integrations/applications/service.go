@@ -437,7 +437,8 @@ func (s *Service) forgetSecrets(id uuid.UUID) error {
 }
 
 // translateInsertError maps a pgdriver unique-violation on
-// uq_applications_code into ErrCodeAlreadyExists; everything else
+// uq_applications_code into ErrCodeAlreadyExists, and on
+// uq_applications_instance_name into ErrNameTaken; everything else
 // is returned verbatim so callers see the raw cause.
 func translateInsertError(err error, code string) error {
 	if err == nil {
@@ -450,6 +451,9 @@ func translateInsertError(err error, code string) error {
 		}
 		if pgErr.Field('C') == "23505" && strings.Contains(pgErr.Field('M'), "uq_applications_object_id") {
 			return ErrObjectLinked
+		}
+		if pgErr.Field('C') == "23505" && strings.Contains(pgErr.Field('M'), "uq_applications_instance_name") {
+			return ErrNameTaken
 		}
 	}
 	return err

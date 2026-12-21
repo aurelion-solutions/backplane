@@ -24,7 +24,7 @@ func writeClient(t *testing.T, dir, file, body string) {
 func TestFilesystemProvider_Clients_Happy(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "shared", "products", "glyph")
-	writeClient(t, dir, "client.yaml", "client_id: glyph-admin\n")
+	writeClient(t, dir, "client.yaml", "client_id: glyph\n")
 	writeClient(t, dir, "spa.client.yaml", `
 client_id: glyph-spa
 name: Demo SPA
@@ -41,8 +41,8 @@ redirect_uris: [http://localhost:3004/callback]
 	if err != nil {
 		t.Fatalf("Clients: %v", err)
 	}
-	if _, ok := got["glyph-admin"]; len(got) != 2 || !ok {
-		t.Fatalf("got %v, want glyph-admin and glyph-spa alone", got)
+	if _, ok := got["glyph"]; len(got) != 2 || !ok {
+		t.Fatalf("got %v, want glyph and glyph-spa alone", got)
 	}
 	c, ok := got["glyph-spa"]
 	if !ok {

@@ -79,6 +79,9 @@ type Definition struct {
 	Steps    []Step    `json:"steps"`
 	// KeepRuns says its runs are never cleared away, however old.
 	KeepRuns bool `json:"keep_runs,omitempty"`
+	// ShownTo are products that see it and start it besides those whose
+	// actions it calls: a platform's workflow a product asks for.
+	ShownTo []string `json:"shown_to,omitempty"`
 }
 
 // Trigger starts a run by itself.
@@ -187,6 +190,7 @@ type fileOf struct {
 		Triggers      []json.RawMessage `json:"triggers"`
 		Steps         []json.RawMessage `json:"steps"`
 		KeepRuns      bool              `json:"keep_runs"`
+		ShownTo       []string          `json:"shown_to"`
 	} `json:"workflow"`
 }
 
@@ -284,7 +288,7 @@ func Parse(body []byte) (*Definition, error) {
 	case len(w.Steps) == 0:
 		return nil, bad("it has no steps")
 	}
-	d := &Definition{Name: w.Name, Version: w.Version, Args: w.Args, ArgNames: argNames(body), Triggers: []Trigger{}, Steps: []Step{}, KeepRuns: w.KeepRuns}
+	d := &Definition{Name: w.Name, Version: w.Version, Args: w.Args, ArgNames: argNames(body), Triggers: []Trigger{}, Steps: []Step{}, KeepRuns: w.KeepRuns, ShownTo: w.ShownTo}
 	for i, raw := range w.Steps {
 		s, err := readStep(raw, true)
 		if err != nil {

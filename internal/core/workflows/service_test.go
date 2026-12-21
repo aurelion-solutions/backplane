@@ -242,7 +242,7 @@ func TestOneWorkflowFollowsAnotherButNotForEver(t *testing.T) {
 	told.Payload = payload.(map[string]any)
 	w.must(w.svc.Take(t.Context(), told))
 	next := w.claim(Own, "a")
-	run, _, err := w.svc.Run(t.Context(), next.RunID)
+	run, _, err := w.svc.Run(t.Context(), next.RunID, Everyone)
 	if err != nil || run.Chain != 1 || run.Args["who"] != "ok" {
 		t.Fatalf("followed by %+v (%v)", run, err)
 	}
@@ -277,14 +277,14 @@ func TestAPersonDecidesForAStepThatWaitsOnce(t *testing.T) {
 		run := w.start("drift.watch", prod())
 		w.answer("atlas", "compare", found(0))
 		w.answer(Own, "all_clear", said)
-		_, steps, err := w.svc.Run(t.Context(), run.ID)
+		_, steps, err := w.svc.Run(t.Context(), run.ID, Everyone)
 		w.must(err)
 		waits := steps[3].ID
-		w.must(w.svc.Decide(t.Context(), waits, "anna", approved))
-		if err := w.svc.Decide(t.Context(), waits, "bob", !approved); !errors.Is(err, ErrOver) {
+		w.must(w.svc.Decide(t.Context(), waits, "anna", approved, Everyone))
+		if err := w.svc.Decide(t.Context(), waits, "bob", !approved, Everyone); !errors.Is(err, ErrOver) {
 			t.Fatalf("decided twice: %v", err)
 		}
-		run, steps, err = w.svc.Run(t.Context(), run.ID)
+		run, steps, err = w.svc.Run(t.Context(), run.ID, Everyone)
 		w.must(err)
 		if approved && (run.Status != RunCompleted || steps[3].Result["by"] != "anna") || !approved && (run.Status != RunFailed || run.Error != "step done: refused by anna") {
 			t.Fatalf("approved %v: %s %q %v", approved, run.Status, run.Error, steps[3].Result)
@@ -292,17 +292,37 @@ func TestAPersonDecidesForAStepThatWaitsOnce(t *testing.T) {
 	}
 }
 
+func TestOnlyAProductTheRunIsShownToDecidesForItsStep(t *testing.T) {
+	w := newWorld(t, unlabelled)
+	run := w.start("drift.watch", prod())
+	w.answer("atlas", "compare", found(0))
+	w.answer(Own, "all_clear", said)
+	_, steps, err := w.svc.Run(t.Context(), run.ID, Everyone)
+	w.must(err)
+	waits := steps[3].ID
+	if _, _, err := w.svc.Run(t.Context(), run.ID, Viewer{Product: "mint"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("mint read atlas's run: %v", err)
+	}
+	if err := w.svc.Decide(t.Context(), waits, "bob", true, Viewer{Product: "mint"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("mint decided for atlas's step: %v", err)
+	}
+	w.must(w.svc.Decide(t.Context(), waits, "anna", true, Viewer{Product: "atlas"}))
+	if run, _, err := w.svc.Run(t.Context(), run.ID, Viewer{Product: "atlas"}); err != nil || run.Status != RunCompleted {
+		t.Fatalf("atlas's own decision: %v %v", run, err)
+	}
+}
+
 func TestAStoppedRunLetsItsStepsGo(t *testing.T) {
 	w := newWorld(t, unlabelled)
 	run := w.start("drift.watch", prod())
 	s := w.claim("atlas", "compare")
-	_, err := w.svc.Cancel(t.Context(), run.ID, "anna")
+	_, err := w.svc.Cancel(t.Context(), run.ID, "anna", Everyone)
 	w.must(err)
 	if err := w.svc.Done(t.Context(), "atlas", s.ID, s.Attempt, found(1)); !errors.Is(err, ErrStale) {
 		t.Fatalf("its answer was taken: %v", err)
 	}
 	w.went(run, RunCancelled, map[string]string{"compare": StepCancelled})
-	if _, err := w.svc.Cancel(t.Context(), run.ID, "anna"); !errors.Is(err, ErrOver) {
+	if _, err := w.svc.Cancel(t.Context(), run.ID, "anna", Everyone); !errors.Is(err, ErrOver) {
 		t.Fatalf("stopped twice: %v", err)
 	}
 }
@@ -326,7 +346,7 @@ func TestARunGoesOnByTheFileItBeganWith(t *testing.T) {
 	w.must(w.svc.d.Catalog.Reload())
 	w.answer(Own, "first", said)
 	w.answer(Own, "left", said)
-	if r, _, _ := w.svc.Run(t.Context(), run.ID); r.Version != 1 {
+	if r, _, _ := w.svc.Run(t.Context(), run.ID, Everyone); r.Version != 1 {
 		t.Fatalf("it runs by version %d", r.Version)
 	}
 }
@@ -368,7 +388,7 @@ func TestTheWorkerFillsSecretsInAndTheHistoryHasOnlyTheirNames(t *testing.T) {
 		s.Deadline = &ahead
 		x.carryOut(context.WithoutCancel(t.Context()), s)
 	}
-	r, steps, err := w.svc.Run(t.Context(), run.ID)
+	r, steps, err := w.svc.Run(t.Context(), run.ID, Everyone)
 	w.must(err)
 	if steps[0].Args["token"] != "${secrets.shop}" || steps[0].Result["said"] != "hello ${secrets.shop}" {
 		t.Fatalf("kept as %v → %v", steps[0].Args, steps[0].Result)

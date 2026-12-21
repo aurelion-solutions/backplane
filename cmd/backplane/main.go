@@ -688,7 +688,7 @@ func run(log *slog.Logger) error {
 	auth_session.RegisterAdminRoutes(apiV0, authSessionSvc, authAdminTenant)
 	descriptor.RegisterRoutes(apiV0, cartridgesProvider)
 	inv_policies.RegisterRoutes(apiV0, policiesRepo)
-	workflows.RegisterRoutes(apiV0, workflowsSvc, callingProduct)
+	workflows.RegisterRoutes(apiV0, workflowsSvc, callingProduct, workflowViewer(db, oauth_clients.NewRepository()))
 	policy_assessment_runs.RegisterRoutes(apiV0, assessmentRunsRepo)
 	findings.RegisterRoutes(apiV0, findingsRepo)
 	policy_evaluation_outcomes.RegisterRoutes(apiV0, policyOutcomesRepo)
@@ -1495,6 +1495,24 @@ func callingProduct(c echo.Context) string {
 		return ""
 	}
 	return claims.ClientID
+}
+
+// workflowViewer says whose workflows a request may see and run: a product
+// those shown to it; a client of the platform's own cartridge — Engineering
+// Studio, the CLI, break-glass — every one. A client that cannot be looked
+// up is taken for a product.
+func workflowViewer(db bun.IDB, clients oauth_clients.Repository) func(echo.Context) workflows.Viewer {
+	return func(c echo.Context) workflows.Viewer {
+		product := callingProduct(c)
+		if product == "" {
+			return workflows.Viewer{}
+		}
+		cl, err := clients.GetByClientID(c.Request().Context(), db, authAdminTenant, product)
+		if err == nil && cl.CartridgeRef == string(cartridges.KindPlatform) {
+			return workflows.Everyone
+		}
+		return workflows.Viewer{Product: product}
+	}
 }
 
 // incidentsCaller is the product whose token the request carries.

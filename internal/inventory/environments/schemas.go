@@ -22,6 +22,19 @@ type ListResponse struct {
 	Items []*Environment `json:"items"`
 }
 
+// ResourcesPayload is the body of PUT /resources: every resource there
+// is, an empty list for none.
+type ResourcesPayload struct {
+	Resources []Resource `json:"resources"`
+}
+
+// ResourcesResponse is the GET /resources envelope.
+type ResourcesResponse struct {
+	Items []Resource `json:"items"`
+}
+
+const maxObjectID = 512
+
 func cleanName(raw string) (string, error) {
 	name := strings.TrimSpace(raw)
 	if name == "" || len([]rune(name)) > maxName {

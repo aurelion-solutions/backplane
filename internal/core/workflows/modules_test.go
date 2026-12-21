@@ -34,7 +34,7 @@ func TestAProductsWorkerIsGivenTheModuleAndTheRunKeepsOnlyItsName(t *testing.T) 
 	if config, _ := module["config"].(map[string]any); config["password"] != "s3cret" {
 		t.Fatalf("the worker was given %v, want the module with its password", s.Args)
 	}
-	_, steps, err := w.svc.Run(t.Context(), run.ID)
+	_, steps, err := w.svc.Run(t.Context(), run.ID, Everyone)
 	w.must(err)
 	if steps[0].Args["stand"] != "lab" {
 		t.Fatalf("the run keeps %v, want only the module's name", steps[0].Args)

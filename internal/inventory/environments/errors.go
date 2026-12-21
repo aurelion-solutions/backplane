@@ -32,6 +32,10 @@ var (
 	// ErrModuleHasInstances is returned when an instance of the module
 	// stands somewhere: it goes first.
 	ErrModuleHasInstances = errors.New("environments: an instance of the module stands in an environment")
+	// ErrNotPlaced is returned for a resource of a system that does not
+	// stand in its environment, or of an instance that is not of that
+	// system there.
+	ErrNotPlaced = errors.New("environments: a resource names a system not in its environment, or an instance not of it there")
 	// ErrInvalid is returned when a field is malformed.
 	ErrInvalid = errors.New("environments: invalid")
 )

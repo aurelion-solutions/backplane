@@ -12,8 +12,13 @@ environment may have several instances of one module, blue and green. A
 monolith is a system of one module.
 
 What a product knows of a system in an environment — its baselines, its
-resources, its version, its address — that product keeps itself, by the ids
-given here. Names change; ids do not. A system is taken out of an
+version, its address — that product keeps itself, by the ids given here.
+Its **resources** are kept here, for every product: the objects of the
+estate — VMs, hardware, containers, workloads — that serve a system in an
+environment, or one instance of a module of it there. One object may serve
+several. Atlas, which knows them, says the whole list; Faultline reads it
+to tell what it finds by environment and instance. A resource goes with
+its system out of the environment, and with its instance. Names change; ids do not. A system is taken out of an
 environment only once no instance of its modules is there; it stays in the others,
 and a product drops what it kept of it there when it no longer reads it.
 
@@ -32,7 +37,10 @@ among systems, modules among the modules of their system.
 | `POST /systems/{id}/modules` | Makes a module of the system: `name` |
 | `PATCH /modules/{id}` | Gives the module another `name`, in every environment |
 | `DELETE /modules/{id}` | Removes the module; 409 while an instance of it stands anywhere |
+| `GET /resources` | Every resource: `environment_id`, `system_id`, `instance_id` (null for the system whole), `object_id` |
+| `PUT /resources` | Every resource there is, in place of those before: `resources`, an empty list for none; 400 for one of a system not in its environment or an instance not of it there |
 
 Emits `inventory.environment.created`, `.renamed`, `.system_added`,
-`.system_removed`, `inventory.system.renamed` and `inventory.module.added`,
-`.renamed`, `.removed`.
+`.system_removed`, `inventory.system.renamed`, `inventory.module.added`,
+`.renamed`, `.removed`, and `inventory.resources.set` when a list changes
+what there is.

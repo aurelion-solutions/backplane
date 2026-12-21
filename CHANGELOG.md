@@ -21,6 +21,12 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - An application may be a module of a system in an environment: `environment_id` and `system_id` on `POST /applications`; `GET /applications?modules=true&environment=&system=`. Migration `20261218100000_modules`.
 - A product's action may `opens` args: the worker that claims the step is given each named module, its secrets laid over its config. The step keeps only the module's id.
 - Three levels: a system is made of modules, the same in every environment (`POST /systems/{id}/modules`, `PATCH`/`DELETE /modules/{id}`, `modules` of each system in `GET /environments`); an application with `environment_id` and `module_id` is an instance of a module, several of one module may stand in one environment. An application's `name` is no longer unique. `?module=` on `GET /applications`. Events `inventory.module.added`, `.renamed`, `.removed`. Migration `20261221120000_modules` makes a module of every instance there is, its name without the «in <environment>».
+- Two instances in one environment have different names, case aside (`409`, `applications: another instance in this environment has this name`); in another environment a name is free again. Migration `20261221140000_instance_names`.
+- Resources: the objects of the estate that serve a system in an environment, or one instance of a module of it there, many to many. `PUT /resources` puts a whole list in place, `GET /resources` reads it; event `inventory.resources.set`. Migration `20261222100000_resources`.
+
+#### Workflows shown to a product
+
+- A workflow's file may say `shown_to: [<product>]`: products that see it and start it besides those whose actions it calls — a platform's workflow a product asks for. `policy_assessment` is shown to Lens; migration `20261222120000_policy_assessment_lens` gives Lens the runs it made before.
 
 #### Environments
 
@@ -175,6 +181,8 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking — a product sees only its own workflows.** `GET /workflows/{name}`, `POST /workflows/{name}/runs`, `GET /workflow-runs/{id}`, its `/cancel` and `/again`, and `POST /workflow-steps/{id}/decision` answer `404` to a product the workflow or run is not shown to; `?product=` of `GET /workflows`, `/workflow-runs` and `/workflow-steps` is always the asking product's own. The platform's own clients — `studio`, `cli`, `break-glass` — see every one.
+- **Breaking — Glyph's OAuth client is `glyph`**, like every product's by the product's name alone; its secret is `glyph_client_secret`. Migration `20261222110000_glyph_client` moves the client, the roles people hold in it and what it owns to the new name.
 - **Breaking — a cartridge's place says what it is.** Under the cartridges root stand `shared/` (for every customer) and `clients/<customer>/` (for one), each with the shelves `platform`, `products`, `apps`, `checks` and `frameworks`. An id is the place joined by dots: `checks.identity`, `products.lens`, `acme.checks.identity`. `GET /cartridges` tells `customer`, `kind` and `name` too. A folder off the shelves is an error.
 - **Breaking** — an OAuth client is `client.yaml` of a cartridge, or `<name>.client.yaml`; an application is a cartridge of its own: `GET /cartridges/:id/app` and `POST /cartridges/:id/app/descriptor` replace `/cartridges/:id/apps/:app_id…`. A customer's cartridge of an application stands in for the shared one.
 - Rules are named after their cartridge: `identity.access_risk.orphaned_access`, `credentials.…`, `consents.…`, `workloads.…`, `data_quality.…`. `workload_unowned` is among `workloads`.

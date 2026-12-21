@@ -6,6 +6,7 @@ package environments
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -26,6 +27,27 @@ func RegisterRoutes(g *echo.Group, svc *Service, tenant uuid.UUID) {
 	g.POST("/systems/:id/modules", h.addModule)
 	g.PATCH("/modules/:id", h.renameModule)
 	g.DELETE("/modules/:id", h.removeModule)
+	g.GET("/resources", h.resources)
+	g.PUT("/resources", h.setResources)
+}
+
+func (h handlers) resources(c echo.Context) error {
+	rows, err := h.svc.Resources(c.Request().Context(), h.tenant)
+	if err != nil {
+		return fail(c, err)
+	}
+	return c.JSON(http.StatusOK, ResourcesResponse{Items: rows})
+}
+
+func (h handlers) setResources(c echo.Context) error {
+	var in ResourcesPayload
+	if err := c.Bind(&in); err != nil || in.Resources == nil {
+		return fail(c, fmt.Errorf("%w: resources are every resource there is, an empty list for none", ErrInvalid))
+	}
+	if err := h.svc.SetResources(c.Request().Context(), h.tenant, in.Resources); err != nil {
+		return fail(c, err)
+	}
+	return c.NoContent(http.StatusNoContent)
 }
 
 type handlers struct {
@@ -176,7 +198,7 @@ func fail(c echo.Context, err error) error {
 	case errors.Is(err, ErrNameTaken), errors.Is(err, ErrSystemNameTaken), errors.Is(err, ErrStandsAlready),
 		errors.Is(err, ErrSystemHasModules), errors.Is(err, ErrModuleNameTaken), errors.Is(err, ErrModuleHasInstances):
 		status = http.StatusConflict
-	case errors.Is(err, ErrInvalid):
+	case errors.Is(err, ErrInvalid), errors.Is(err, ErrNotPlaced):
 		status = http.StatusBadRequest
 	}
 	return c.JSON(status, map[string]string{"detail": err.Error()})

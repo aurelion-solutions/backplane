@@ -63,3 +63,18 @@ type standing struct {
 	EnvironmentID uuid.UUID `bun:"environment_id,pk,type:uuid"`
 	SystemID      uuid.UUID `bun:"system_id,pk,type:uuid"`
 }
+
+// Resource is an object of the estate — a VM, a piece of hardware, a
+// container, a workload — that serves a system in an environment, or one
+// instance of a module of it there. One object may serve several, and a
+// system or an instance has many; what holds which is said by a product
+// that knows it, a whole list at a time.
+type Resource struct {
+	bun.BaseModel `bun:"table:resources,alias:r"`
+
+	EnvironmentID uuid.UUID `bun:"environment_id,type:uuid,notnull" json:"environment_id"`
+	SystemID      uuid.UUID `bun:"system_id,type:uuid,notnull"      json:"system_id"`
+	// InstanceID is the instance it serves; nil for the system whole.
+	InstanceID *uuid.UUID `bun:"instance_id,type:uuid" json:"instance_id"`
+	ObjectID   string     `bun:"object_id,notnull"     json:"object_id"`
+}

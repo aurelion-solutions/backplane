@@ -19,6 +19,7 @@ workflow:
   version: 1
   schema_version: 1
   keep_runs: true               # runs are never cleared away; 30 days when left out
+  shown_to: [lens]              # products that see and start it besides those whose actions it calls
   args:                         # JSON Schema of what a run is given
     type: object
     required: [environment]
@@ -120,7 +121,10 @@ own:
 ## HTTP
 
 Under `/api/v0`; `backplane:read` to read, `backplane:write` for the rest.
-A list answers `{"items": [...]}`.
+A list answers `{"items": [...]}`. A product sees and runs only the
+workflows shown to it and their runs — any other is `404` — and a list is
+always of its own; the platform's own clients (`studio`, `cli`,
+`break-glass`) see every one.
 
 | Request | What it is |
 |---|---|

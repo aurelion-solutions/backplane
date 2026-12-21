@@ -15,6 +15,10 @@ var ErrNotFound = errors.New("applications: not found")
 // 23505/uq_applications_code error into this typed value.
 var ErrCodeAlreadyExists = errors.New("applications: code already exists")
 
+// ErrNameTaken is an instance named as another instance in the same
+// environment is, case aside.
+var ErrNameTaken = errors.New("applications: another instance in this environment has this name")
+
 // ErrObjectLinked is a system made of an estate object another system
 // is made of already.
 var ErrObjectLinked = errors.New("applications: a system is made of this object already")

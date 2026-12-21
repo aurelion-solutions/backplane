@@ -264,11 +264,18 @@ func (s *Service) settle(ctx context.Context, db bun.IDB, step *StepRun, attempt
 
 // Decide is a person's word on a step that waits: go on — who said so is
 // its answer — or do not, and it has failed with who refused.
-func (s *Service) Decide(ctx context.Context, id uuid.UUID, by string, approved bool) error {
+func (s *Service) Decide(ctx context.Context, id uuid.UUID, by string, approved bool, v Viewer) error {
 	err := s.d.InTx(ctx, func(ctx context.Context, db bun.IDB) error {
 		step, err := s.d.Repo.Step(ctx, db, id)
 		if err != nil {
 			return err
+		}
+		run, err := s.d.Repo.Run(ctx, db, step.RunID)
+		if err != nil {
+			return err
+		}
+		if !v.sees(run.Products) {
+			return fmt.Errorf("step %s: %w", id, ErrNotFound)
 		}
 		if step.Status != StepWaiting {
 			return ErrOver

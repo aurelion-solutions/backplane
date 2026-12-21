@@ -101,6 +101,10 @@ type Start struct {
 	// Cause names the occasion, when there is one: it starts one run of the
 	// workflow however often it is said.
 	Cause string
+	// For is who asks, when someone asks from outside: a workflow not
+	// theirs is not found. Nil for the backplane's own starts — a schedule,
+	// an event.
+	For *Viewer
 }
 
 // Start starts a run, its first steps handed out with it. When the cause
@@ -129,12 +133,15 @@ func (s *Service) start(ctx context.Context, db bun.IDB, in Start) (*Run, error)
 	if !ok {
 		return nil, fmt.Errorf("workflow %s: %w", in.Workflow, ErrNotFound)
 	}
-	if file.Definition == nil {
-		return nil, fmt.Errorf("%w: %s", ErrBroken, file.Problem)
-	}
 	actions, err := s.actions(ctx, db)
 	if err != nil {
 		return nil, err
+	}
+	if in.For != nil && !in.For.sees(shownTo(file, file.Definition, actions)) {
+		return nil, fmt.Errorf("workflow %s: %w", in.Workflow, ErrNotFound)
+	}
+	if file.Definition == nil {
+		return nil, fmt.Errorf("%w: %s", ErrBroken, file.Problem)
 	}
 	d := file.Definition
 	if err := d.Check(actions); err != nil {
@@ -170,11 +177,17 @@ func (s *Service) start(ctx context.Context, db bun.IDB, in Start) (*Run, error)
 }
 
 // shownTo are the products whose screens show a workflow and its runs: the
-// one whose cartridge it came in, and those whose actions it calls.
+// one whose cartridge it came in, those whose actions it calls, and those
+// its file names.
 func shownTo(f File, d *Definition, actions map[string]*Action) []string {
 	out := []string{}
 	if d != nil {
 		out = append(out, d.Products(actions)...)
+		for _, p := range d.ShownTo {
+			if !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
 	}
 	if f.Product != "" && !slices.Contains(out, f.Product) {
 		out = append(out, f.Product)
@@ -508,10 +521,13 @@ func (s *Service) tell(ctx context.Context) {
 
 // Cancel stops a run: the steps under way stop with it, and their answers
 // change nothing.
-func (s *Service) Cancel(ctx context.Context, id uuid.UUID, by string) (run *Run, err error) {
+func (s *Service) Cancel(ctx context.Context, id uuid.UUID, by string, v Viewer) (run *Run, err error) {
 	err = s.d.InTx(ctx, func(ctx context.Context, db bun.IDB) error {
 		if run, err = s.d.Repo.LockRun(ctx, db, id); err != nil {
 			return err
+		}
+		if !v.sees(run.Products) {
+			return fmt.Errorf("run %s: %w", id, ErrNotFound)
 		}
 		if run.over() {
 			return ErrOver
@@ -531,12 +547,12 @@ func (s *Service) Cancel(ctx context.Context, id uuid.UUID, by string) (run *Run
 
 // Again starts a run of the same workflow with the same args, by the file
 // as it is now.
-func (s *Service) Again(ctx context.Context, id uuid.UUID, by string) (*Run, error) {
-	was, _, err := s.Run(ctx, id)
+func (s *Service) Again(ctx context.Context, id uuid.UUID, by string, v Viewer) (*Run, error) {
+	was, _, err := s.Run(ctx, id, v)
 	if err != nil {
 		return nil, err
 	}
-	run, _, err := s.Start(ctx, Start{Workflow: was.Workflow, Args: was.Args, Trigger: ByHand, By: by})
+	run, _, err := s.Start(ctx, Start{Workflow: was.Workflow, Args: was.Args, Trigger: ByHand, By: by, For: &v})
 	return run, err
 }
 
@@ -592,8 +608,8 @@ func (s *Service) listed(f File, actions map[string]*Action) Listed {
 	return l
 }
 
-// Get is one workflow.
-func (s *Service) Get(ctx context.Context, name string) (out *Listed, err error) {
+// Get is one workflow, found only by whom it is shown to.
+func (s *Service) Get(ctx context.Context, name string, v Viewer) (out *Listed, err error) {
 	f, ok := s.d.Catalog.Get(name)
 	if !ok {
 		return nil, fmt.Errorf("workflow %s: %w", name, ErrNotFound)
@@ -604,6 +620,9 @@ func (s *Service) Get(ctx context.Context, name string) (out *Listed, err error)
 			return err
 		}
 		l := s.listed(f, actions)
+		if !v.sees(l.Products) {
+			return fmt.Errorf("workflow %s: %w", name, ErrNotFound)
+		}
 		rows, err := s.d.Repo.Runs(ctx, db, RunFilter{Workflows: []string{name}, Limit: 1})
 		if len(rows) > 0 {
 			l.LastRun = rows[0]
@@ -614,11 +633,15 @@ func (s *Service) Get(ctx context.Context, name string) (out *Listed, err error)
 	return out, err
 }
 
-// Run is a run and its steps, in the workflow's order.
-func (s *Service) Run(ctx context.Context, id uuid.UUID) (run *Run, steps []*StepRun, err error) {
+// Run is a run and its steps, in the workflow's order, found only by whom
+// it is shown to.
+func (s *Service) Run(ctx context.Context, id uuid.UUID, v Viewer) (run *Run, steps []*StepRun, err error) {
 	err = s.d.InTx(ctx, func(ctx context.Context, db bun.IDB) error {
 		if run, err = s.d.Repo.Run(ctx, db, id); err != nil {
 			return err
+		}
+		if !v.sees(run.Products) {
+			return fmt.Errorf("run %s: %w", id, ErrNotFound)
 		}
 		steps, err = s.d.Repo.StepsOfRun(ctx, db, id)
 		return err

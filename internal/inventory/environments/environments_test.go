@@ -30,6 +30,22 @@ type memRepo struct {
 	modules map[uuid.UUID]*Module
 	// instanced holds the modules an instance of stands somewhere.
 	instanced map[uuid.UUID]bool
+	resources []Resource
+}
+
+func (m *memRepo) Resources(context.Context, bun.IDB, uuid.UUID) ([]Resource, error) {
+	return slices.Clone(m.resources), nil
+}
+
+func (m *memRepo) SetResources(_ context.Context, _ bun.IDB, _ uuid.UUID, rs []Resource) error {
+	for _, r := range rs {
+		e, ok := m.environments[r.EnvironmentID]
+		if !ok || !slices.ContainsFunc(e.Systems, func(s System) bool { return s.ID == r.SystemID }) {
+			return ErrNotPlaced
+		}
+	}
+	m.resources = slices.Clone(rs)
+	return nil
 }
 
 func (m *memRepo) Module(_ context.Context, _ bun.IDB, _, id uuid.UUID) (*Module, error) {
@@ -234,6 +250,45 @@ func TestAModuleIsOneOfASystemAndGoesOnlyOnceNoInstanceOfItStands(t *testing.T) 
 	}
 }
 
+func TestResourcesAreAWholeListEachOnceToldOnlyWhenTheyChange(t *testing.T) {
+	svc, sink := newService()
+	ctx, tenant := context.Background(), uuid.New()
+	lvt3, err := svc.Create(ctx, tenant, "LVT3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbss, err := svc.AddSystem(ctx, tenant, lvt3.ID, "DBSS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blue := uuid.New()
+	vm := Resource{EnvironmentID: lvt3.ID, SystemID: dbss.ID, InstanceID: &blue, ObjectID: "vm-17"}
+	whole := Resource{EnvironmentID: lvt3.ID, SystemID: dbss.ID, ObjectID: "vm-17"}
+	sink.types = nil
+	if err := svc.SetResources(ctx, tenant, []Resource{vm, whole, vm}); err != nil {
+		t.Fatal(err)
+	}
+	// The same list again, in another order, changes nothing and tells nothing.
+	if err := svc.SetResources(ctx, tenant, []Resource{whole, vm}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := svc.Resources(ctx, tenant); len(got) != 2 {
+		t.Errorf("kept %v, want the instance's and the system's, each once", got)
+	}
+	if err := svc.SetResources(ctx, tenant, []Resource{{EnvironmentID: lvt3.ID, SystemID: dbss.ID, ObjectID: " "}}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a resource of no object: %v", err)
+	}
+	if err := svc.SetResources(ctx, tenant, []Resource{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := svc.Resources(ctx, tenant); len(got) != 0 {
+		t.Errorf("an empty list left %v", got)
+	}
+	if want := []string{"inventory.resources.set", "inventory.resources.set"}; !slices.Equal(sink.types, want) {
+		t.Errorf("told %v, want %v", sink.types, want)
+	}
+}
+
 func TestOnlyWhatWasDoneIsTold(t *testing.T) {
 	svc, sink := newService()
 	ctx, tenant := context.Background(), uuid.New()
@@ -313,6 +368,10 @@ func TestEnvironmentsOverHTTP(t *testing.T) {
 		{http.MethodPatch, module, `{"name":"Optima 2"}`, http.StatusOK},
 		{http.MethodDelete, module, "", http.StatusConflict},
 		{http.MethodDelete, "/api/v0/modules/" + uuid.NewString(), "", http.StatusNotFound},
+		{http.MethodPut, "/api/v0/resources", `{}`, http.StatusBadRequest},
+		{http.MethodPut, "/api/v0/resources", `{"resources":[{"environment_id":"` + prod.ID.String() + `","system_id":"` + uuid.NewString() + `","object_id":"vm-1"}]}`, http.StatusBadRequest},
+		{http.MethodPut, "/api/v0/resources", `{"resources":[{"environment_id":"` + prod.ID.String() + `","system_id":"` + crm.ID.String() + `","object_id":"vm-1"}]}`, http.StatusNoContent},
+		{http.MethodGet, "/api/v0/resources", "", http.StatusOK},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)

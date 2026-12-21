@@ -24,9 +24,9 @@ const (
 )
 
 // RegisterRoutes mounts the workflows. product names the product whose
-// token a request carries.
-func RegisterRoutes(g *echo.Group, svc *Service, product func(echo.Context) string) {
-	h := handlers{svc: svc, product: product}
+// token a request carries; viewer says whose workflows it may see and run.
+func RegisterRoutes(g *echo.Group, svc *Service, product func(echo.Context) string, viewer func(echo.Context) Viewer) {
+	h := handlers{svc: svc, product: product, viewer: viewer}
 	g.GET("/workflows", h.list)
 	g.GET("/workflows/:name", h.get)
 	g.POST("/workflows/:name/runs", h.start)
@@ -59,6 +59,19 @@ func RegisterWellKnownRoutes(e *echo.Echo, svc *Service) {
 type handlers struct {
 	svc     *Service
 	product func(echo.Context) string
+	viewer  func(echo.Context) Viewer
+}
+
+// shownTo is the product a list is narrowed to: the one asked for, and for
+// a product always its own.
+func (h handlers) shownTo(c echo.Context, asked string) string {
+	if v := h.viewer(c); !v.All {
+		if v.Product == "" {
+			return "!nobody" // no client is called so: matches no workflow
+		}
+		return v.Product
+	}
+	return asked
 }
 
 func fail(c echo.Context, err error) error {
@@ -116,7 +129,7 @@ func limitOf(c echo.Context) (int, error) {
 }
 
 func (h handlers) list(c echo.Context) error {
-	rows, err := h.svc.List(c.Request().Context(), c.QueryParam("product"))
+	rows, err := h.svc.List(c.Request().Context(), h.shownTo(c, c.QueryParam("product")))
 	items := make([]WorkflowView, 0, len(rows))
 	for _, l := range rows {
 		items = append(items, workflowView(l, h.svc.now()))
@@ -125,7 +138,7 @@ func (h handlers) list(c echo.Context) error {
 }
 
 func (h handlers) get(c echo.Context) error {
-	l, err := h.svc.Get(c.Request().Context(), c.Param("name"))
+	l, err := h.svc.Get(c.Request().Context(), c.Param("name"), h.viewer(c))
 	if err != nil {
 		return fail(c, err)
 	}
@@ -142,8 +155,9 @@ func (h handlers) start(c echo.Context) error {
 		// One product's occasion is not another's.
 		cause = h.product(c) + ":" + cause
 	}
+	v := h.viewer(c)
 	run, started, err := h.svc.Start(c.Request().Context(), Start{
-		Workflow: c.Param("name"), Args: in.Args, Trigger: startedBy(in.By), By: in.By, Cause: cause,
+		Workflow: c.Param("name"), Args: in.Args, Trigger: startedBy(in.By), By: in.By, Cause: cause, For: &v,
 	})
 	if err != nil {
 		return fail(c, err)
@@ -162,7 +176,7 @@ func (h handlers) runs(c echo.Context) error {
 	}
 	q := c.QueryParams()
 	f := RunFilter{
-		Workflows: q["workflow"], Statuses: q["status"], Product: c.QueryParam("product"),
+		Workflows: q["workflow"], Statuses: q["status"], Product: h.shownTo(c, c.QueryParam("product")),
 		Arg: c.QueryParam("arg"), Values: q["value"], Newest: c.QueryParam("newest") == "true", Limit: limit + 1,
 	}
 	if f.Newest {
@@ -196,7 +210,7 @@ func (h handlers) run(c echo.Context) error {
 	if err != nil {
 		return fail(c, err)
 	}
-	run, steps, err := h.svc.Run(c.Request().Context(), id)
+	run, steps, err := h.svc.Run(c.Request().Context(), id, h.viewer(c))
 	if err != nil {
 		return fail(c, err)
 	}
@@ -213,7 +227,7 @@ func (h handlers) cancel(c echo.Context) error {
 	if err = errors.Join(err, bind(c, &in)); err != nil {
 		return fail(c, err)
 	}
-	run, err := h.svc.Cancel(c.Request().Context(), id, in.By)
+	run, err := h.svc.Cancel(c.Request().Context(), id, in.By, h.viewer(c))
 	return answer(c, http.StatusOK, brief(run), err)
 }
 
@@ -223,7 +237,7 @@ func (h handlers) again(c echo.Context) error {
 	if err = errors.Join(err, bind(c, &in)); err != nil {
 		return fail(c, err)
 	}
-	run, err := h.svc.Again(c.Request().Context(), id, in.By)
+	run, err := h.svc.Again(c.Request().Context(), id, in.By, h.viewer(c))
 	return answer(c, http.StatusCreated, brief(run), err)
 }
 
@@ -234,7 +248,7 @@ func (h handlers) steps(c echo.Context) error {
 	if err != nil {
 		return fail(c, err)
 	}
-	f := StepFilter{Product: c.QueryParam("product"), Owner: c.QueryParam("owner"), TakenBy: c.QueryParam("taken_by"), Limit: limit}
+	f := StepFilter{Product: h.shownTo(c, c.QueryParam("product")), Owner: c.QueryParam("owner"), TakenBy: c.QueryParam("taken_by"), Limit: limit}
 	f.Waiting = f.TakenBy == ""
 	rows, total, err := h.svc.Steps(c.Request().Context(), f)
 	items := make([]StepView, 0, len(rows))
@@ -253,7 +267,7 @@ func (h handlers) decide(c echo.Context) error {
 	if strings.TrimSpace(in.By) == "" {
 		return fail(c, fmt.Errorf("%w: by says who decides", ErrUnfit))
 	}
-	if err := h.svc.Decide(c.Request().Context(), id, in.By, in.Approved); err != nil {
+	if err := h.svc.Decide(c.Request().Context(), id, in.By, in.Approved, h.viewer(c)); err != nil {
 		return fail(c, err)
 	}
 	return c.NoContent(http.StatusNoContent)

@@ -42,7 +42,15 @@ type memory struct {
 }
 
 // Runs are none: no test reads them by a list.
-func (m *memory) Runs(context.Context, bun.IDB, RunFilter) ([]*Run, error) { return nil, nil }
+// Runs are the runs a filter's workflows and product pick, in no order.
+func (m *memory) Runs(_ context.Context, _ bun.IDB, f RunFilter) (out []*Run, _ error) {
+	for _, r := range m.t.runs {
+		if (len(f.Workflows) == 0 || slices.Contains(f.Workflows, r.Workflow)) && (f.Product == "" || slices.Contains(r.Products, f.Product)) {
+			out = append(out, &r)
+		}
+	}
+	return out, nil
+}
 
 func newMemory() *memory {
 	return &memory{t: tables{map[string]Action{}, map[uuid.UUID]Run{}, map[uuid.UUID]StepRun{}, map[string]time.Time{}, map[string]Worker{}, map[uuid.UUID]Told{}}}
@@ -350,7 +358,7 @@ func (w *world) idle(owner string) {
 // went is a run's status and how each of its steps stands.
 func (w *world) went(run *Run, status string, steps map[string]string) *Run {
 	w.t.Helper()
-	r, rows, err := w.svc.Run(w.t.Context(), run.ID)
+	r, rows, err := w.svc.Run(w.t.Context(), run.ID, Everyone)
 	w.must(err)
 	have := map[string]string{}
 	for _, s := range rows {

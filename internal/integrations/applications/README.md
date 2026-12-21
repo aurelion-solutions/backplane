@@ -18,7 +18,8 @@ part of a system in an environment, with its own address and its own
 sign-in. The system (DBSS) and its modules (Optima, TC) are kept by
 [environments](../../inventory/environments/); an instance names the
 environment and the module, and is given the module's system. One
-environment may hold several instances of one module, blue and green. A
+environment may hold several instances of one module, blue and green, each
+by a name no other instance there has, case aside. A
 product reaches a module through its instance: Mint's stand of a CRM is
 the CRM's instance in an environment.
 

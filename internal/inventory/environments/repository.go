@@ -46,6 +46,11 @@ type Repository interface {
 	// DeleteModule removes a module. Returns ErrModuleNotFound and
 	// ErrModuleHasInstances.
 	DeleteModule(ctx context.Context, db bun.IDB, tenantID, id uuid.UUID) error
+	// Resources returns every resource of the tenant's environments.
+	Resources(ctx context.Context, db bun.IDB, tenantID uuid.UUID) ([]Resource, error)
+	// SetResources puts these in place of every resource of the tenant's
+	// environments; ErrNotPlaced when one does not stand as it says.
+	SetResources(ctx context.Context, db bun.IDB, tenantID uuid.UUID, rs []Resource) error
 }
 
 type repository struct{}
@@ -227,6 +232,38 @@ func (r *repository) DeleteModule(ctx context.Context, db bun.IDB, tenantID, id 
 		return ErrModuleHasInstances
 	}
 	return err
+}
+
+func (r *repository) Resources(ctx context.Context, db bun.IDB, tenantID uuid.UUID) ([]Resource, error) {
+	rows := []Resource{}
+	err := db.NewSelect().Model(&rows).
+		Where("r.environment_id IN (?)", db.NewSelect().Table("environments").Column("id").Where("tenant_id = ?", tenantID)).
+		OrderExpr("r.environment_id, r.system_id, r.instance_id NULLS FIRST, r.object_id").
+		Scan(ctx)
+	return rows, err
+}
+
+// inserted is how many resources go in one statement.
+const inserted = 1000
+
+func (r *repository) SetResources(ctx context.Context, db bun.IDB, tenantID uuid.UUID, rs []Resource) error {
+	if _, err := db.NewDelete().Model((*Resource)(nil)).
+		Where("environment_id IN (?)", db.NewSelect().Table("environments").Column("id").Where("tenant_id = ?", tenantID)).
+		Exec(ctx); err != nil {
+		return err
+	}
+	for from := 0; from < len(rs); from += inserted {
+		part := rs[from:min(from+inserted, len(rs))]
+		_, err := db.NewInsert().Model(&part).Exec(ctx)
+		if breaks(err, "resources_environment_id_system_id_fkey") ||
+			breaks(err, "resources_instance_id_environment_id_system_id_fkey") {
+			return ErrNotPlaced
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // breaks says whether err is a breach of the unique index or the

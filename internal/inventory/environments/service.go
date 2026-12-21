@@ -7,7 +7,10 @@ package environments
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -225,6 +228,57 @@ func (s *Service) ModuleOf(ctx context.Context, tenantID, id uuid.UUID) (m *Modu
 		return err
 	})
 	return m, err
+}
+
+// Resources returns every resource of every system and instance there is.
+func (s *Service) Resources(ctx context.Context, tenantID uuid.UUID) (rows []Resource, err error) {
+	err = s.d.InTx(ctx, func(ctx context.Context, db bun.IDB) error {
+		rows, err = s.d.Repo.Resources(ctx, db, tenantID)
+		return err
+	})
+	return rows, err
+}
+
+// SetResources puts these in place of every resource there was, each
+// once; told only when that changes what there is. ErrInvalid for one
+// without an object, ErrNotPlaced for one that does not stand as it says.
+func (s *Service) SetResources(ctx context.Context, tenantID uuid.UUID, rs []Resource) error {
+	seen := map[string]bool{}
+	given := make([]Resource, 0, len(rs))
+	for _, r := range rs {
+		r.ObjectID = strings.TrimSpace(r.ObjectID)
+		if r.ObjectID == "" || len(r.ObjectID) > maxObjectID {
+			return fmt.Errorf("%w: object_id is 1 to %d characters", ErrInvalid, maxObjectID)
+		}
+		if k := resourceKey(r); !seen[k] {
+			seen[k] = true
+			given = append(given, r)
+		}
+	}
+	changed := false
+	err := s.d.InTx(ctx, func(ctx context.Context, db bun.IDB) error {
+		before, err := s.d.Repo.Resources(ctx, db, tenantID)
+		if err != nil {
+			return err
+		}
+		changed = len(before) != len(given) || slices.ContainsFunc(before, func(r Resource) bool { return !seen[resourceKey(r)] })
+		if !changed {
+			return nil
+		}
+		return s.d.Repo.SetResources(ctx, db, tenantID, given)
+	})
+	if err == nil && changed {
+		s.emit(ctx, shared.EventResourcesSet, map[string]any{"count": len(given)})
+	}
+	return err
+}
+
+func resourceKey(r Resource) string {
+	instance := ""
+	if r.InstanceID != nil {
+		instance = r.InstanceID.String()
+	}
+	return r.EnvironmentID.String() + " " + r.SystemID.String() + " " + instance + " " + r.ObjectID
 }
 
 // change does something to an environment that is there, in one transaction.
