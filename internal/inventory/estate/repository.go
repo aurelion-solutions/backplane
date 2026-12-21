@@ -398,7 +398,7 @@ func (r BunRepository) ImagePackages(ctx context.Context, db bun.IDB, images []s
 		ColumnExpr("DISTINCT ON (attrs->>'imageId') attrs->>'imageId' AS image, id").
 		Where("kind = 'container'").
 		Where("attrs->>'imageId' IN (?)", bun.List(images)).
-		Where("attrs ?? 'packages'").
+		Where("attrs->'packages' IS NOT NULL").
 		OrderExpr("attrs->>'imageId', last_seen_at DESC").
 		Scan(ctx, &last)
 	if err != nil {

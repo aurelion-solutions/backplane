@@ -219,6 +219,10 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - **Breaking — the unsigned command transport.** `connectors.RPCClient`, `InvokeRequest` / `InvokeResult`, `ErrRPCStatus`, `LakeReader`, the generic `core/rabbitmq.RPCClient`, and the settings `connector_commands_exchange` / `connector_responses_exchange`. Nothing in the backplane called it; a connector is reached through `connectors/tasks`.
 - The unsigned `connector.registered` / `connector.heartbeat` messages, `RegistrationMessage`, `Service.RegisterFromMessage`, `Service.CleanupStale` and `RunRegistrationConsumer`. Connectors built from `aurelion-connector-templates` no longer come online until they speak the signed protocol.
 
+### Fixed
+
+- Landing a container's report no longer fails on the query for its image's packages (`operator does not exist: jsonb ?? unknown`).
+
 ## [0.9.0] — 2026-06-12
 
 ### Added
