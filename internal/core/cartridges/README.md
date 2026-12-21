@@ -28,6 +28,8 @@ descriptor.yaml                     made: identity, states, recipe
 config.yaml                       ← tunable settings
 projection.json                   ← a standard's controls
 settings.yaml                     ← what a product's cartridge tells the product
+defs/<kind>/<name>.yaml           ← a product's definitions, one a file
+sets/<name>.yaml                  ← a product's sets of them
 ```
 
 This package knows nothing about the grammar of a workflow or policy semantics —
@@ -48,7 +50,7 @@ consume the contents.
 | `filesystem.go` | `FilesystemProvider` — finds the cartridges on their shelves, walks `policies/` recursively, scans `workflows/` flat. |
 | `factory.go` | Named-provider registry. Only `filesystem` is registered today; a future `git` / `oci` / `zip` provider drops in alongside without touching callers. |
 | `watcher.go` | `Watcher` — mtime polling helper. Suffix filter, seed-without-trigger first scan, `Run(ctx, interval, onChange)` loop. |
-| `settings.go` | `SettingsOf` — the `settings.yaml` of a product's cartridges, handed over unread: `GET /products/:product/settings`. |
+| `settings.go` | `SettingsOf` — the `settings.yaml` of a product's cartridges and the YAML files under its `defs/` and `sets/`, handed over unread: `GET /products/:product/settings`. |
 | `routes.go` | `RegisterRoutes(g, provider)` — `GET /cartridges`, `GET /cartridges/:id`, `GET /cartridges/:id/policies`, `GET /cartridges/:id/workflows`, `GET /cartridges/:id/app`. Read-only. The render endpoint (`POST /cartridges/:id/app/descriptor`) lives in `core/descriptor` to avoid an import cycle. |
 
 ## Provider contract

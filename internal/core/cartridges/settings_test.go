@@ -53,3 +53,24 @@ func TestSettingsThatDoNotReadAreSaidToBeSo(t *testing.T) {
 		t.Fatalf("got %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestTheFilesOfACartridgesDefsAndSetsAreHandedOverByTheirPath(t *testing.T) {
+	rec := askSettings(t, map[string]string{
+		"shared/products/mint/settings.yaml":                "a: 1\n",
+		"clients/acme/products/mint/defs/care/von-1.yaml":   "name: one\n",
+		"clients/acme/products/mint/sets/smoke.yaml":        "tests: [care/von-1]\n",
+		"clients/acme/products/mint/defs/care/notes.txt":    "not yaml\n",
+		"clients/acme/products/mint/elsewhere/ignored.yaml": "x: 1\n",
+	})
+	want := `[{"cartridge":"products.mint","settings":{"a":1}},{"cartridge":"acme.products.mint","customer":"acme","settings":{},"files":{"defs/care/von-1":{"name":"one"},"sets/smoke":{"tests":["care/von-1"]}}}]`
+	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {
+		t.Fatalf("got %d %s, want %s", rec.Code, got, want)
+	}
+}
+
+func TestAFileOfACartridgesDefsThatDoesNotReadIsNamed(t *testing.T) {
+	rec := askSettings(t, map[string]string{"shared/products/mint/defs/care/broken.yaml": "a: [1\n"})
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "defs/care/broken.yaml") {
+		t.Fatalf("got %d %s", rec.Code, rec.Body)
+	}
+}

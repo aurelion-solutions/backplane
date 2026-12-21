@@ -10,6 +10,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `GET /products/{product}/settings`: the `settings.yaml` of a product's cartridges, the shared one first, as the product is to read them.
+- `GET /products/{product}/settings` also hands over the YAML files under a cartridge's `defs/` and `sets/`, by their path, so a product keeps its definitions one a file.
 
 #### A step for each item
 
