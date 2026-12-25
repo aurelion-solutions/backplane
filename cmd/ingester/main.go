@@ -17,12 +17,7 @@
 //   - ingester scales horizontally — N replicas drain the same
 //     durable queue, AMQP shards deliveries automatically.
 //
-// Required env:
-//   - AURELION_INGESTER_INSTANCE_ID — unique per replica; surfaced
-//     in logs and AMQP consumer tag. The process refuses to boot
-//     without it.
-//
-// Optional env (defaults shown):
+// Env:
 //   - AURELION_SECRET_PROVIDER — secret backend selector, required
 //   - AURELION_SECRETS_FILE — file-backend path, required for the file backend
 package main
@@ -37,6 +32,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aurelion-solutions/backplane/cmd/internal/wiring"
 	"github.com/aurelion-solutions/backplane/internal/core/config"
 	"github.com/aurelion-solutions/backplane/internal/core/events"
 	"github.com/aurelion-solutions/backplane/internal/core/logger"
@@ -73,16 +69,14 @@ func printBanner() {
 	fmt.Println("  windows them per (source, dataset_type, correlation_id),")
 	fmt.Println("  hashes + DuckDB anti-joins + writes only changed records.")
 	fmt.Println()
-	fmt.Println("  Required: AURELION_INGESTER_INSTANCE_ID")
-	fmt.Println()
 }
 
 func run(log *slog.Logger) error {
 	_ = godotenv.Load()
 
-	instanceID := os.Getenv("AURELION_INGESTER_INSTANCE_ID")
-	if instanceID == "" {
-		return errors.New("AURELION_INGESTER_INSTANCE_ID is required")
+	instanceID, err := wiring.InstanceName()
+	if err != nil {
+		return err
 	}
 	log = log.With(slog.String("instance_id", instanceID))
 

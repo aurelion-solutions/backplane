@@ -7,8 +7,9 @@
 // takes a step that waits, does it, and says how it ended.
 //
 // Run as many as there is work for: they share one line of steps, and a
-// step is taken by one of them. AURELION_WORKER_SLOTS is how many steps a
-// worker carries out at once, AURELION_WORKER_TAGS the labels it wears.
+// step is taken by one of them. How many steps a worker carries out at once
+// and the labels it wears are in the settings, `workers.<name>`; the name is
+// its one argument, `default` without it.
 package main
 
 import (
@@ -18,8 +19,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -95,9 +94,8 @@ import (
 )
 
 const (
-	logLevel           = "info"
-	defaultWorkerSlots = 4
-	storageProvider    = "file"
+	logLevel        = "info"
+	storageProvider = "file"
 )
 
 // tenant is the one tenant there is.
@@ -115,8 +113,7 @@ func main() {
 func printBanner() {
 	fmt.Println("worker — carries out the steps of workflows")
 	fmt.Println()
-	fmt.Println("  AURELION_WORKER_SLOTS  steps at once (default 4)")
-	fmt.Println("  AURELION_WORKER_TAGS   labels it wears, comma-separated")
+	fmt.Println("  worker [name]   its slots and labels: workers.<name> of the settings")
 	fmt.Println()
 }
 
@@ -128,6 +125,14 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	settings, err := config.Load(sm)
+	if err != nil {
+		return err
+	}
+	kind := config.DefaultWorker
+	if len(os.Args) > 1 {
+		kind = os.Args[1]
+	}
+	worker, err := settings.Workers.Named(kind)
 	if err != nil {
 		return err
 	}
@@ -404,9 +409,9 @@ func run(log *slog.Logger) error {
 		Log:     log,
 	}), tenant)
 
-	host, err := os.Hostname()
+	name, err := wiring.InstanceName()
 	if err != nil {
-		return fmt.Errorf("the name of this host: %w", err)
+		return err
 	}
 	executor := &workflows.Executor{
 		Service: workflows.NewService(workflows.Deps{
@@ -417,9 +422,9 @@ func run(log *slog.Logger) error {
 		}),
 		Actions: reg,
 		Secrets: settings.Workflows.Secrets,
-		Name:    fmt.Sprintf("%s-%d", host, os.Getpid()),
-		Labels:  envTags("AURELION_WORKER_TAGS"),
-		Slots:   envInt("AURELION_WORKER_SLOTS", defaultWorkerSlots),
+		Name:    name,
+		Labels:  worker.Tags,
+		Slots:   worker.Slots,
 		Log:     log,
 	}
 	log.Info("worker ready",
@@ -433,41 +438,6 @@ func run(log *slog.Logger) error {
 	}
 	log.Info("worker stopped")
 	return nil
-}
-
-func envInt(key string, fallback int) int {
-	v := os.Getenv(key)
-	if v == "" {
-		return fallback
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil || n <= 0 {
-		return fallback
-	}
-	return n
-}
-
-// envTags parses a CSV env var (e.g. "gpu,llm,prod") into a deduped,
-// trimmed slice of non-empty entries. Returns nil for unset/empty vars.
-func envTags(key string) []string {
-	v := strings.TrimSpace(os.Getenv(key))
-	if v == "" {
-		return nil
-	}
-	seen := map[string]struct{}{}
-	out := []string{}
-	for _, raw := range strings.Split(v, ",") {
-		t := strings.TrimSpace(raw)
-		if t == "" {
-			continue
-		}
-		if _, dup := seen[t]; dup {
-			continue
-		}
-		seen[t] = struct{}{}
-		out = append(out, t)
-	}
-	return out
 }
 
 // -------- workload_lineage port adapters --------

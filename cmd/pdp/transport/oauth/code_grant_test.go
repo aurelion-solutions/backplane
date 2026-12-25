@@ -119,13 +119,13 @@ func authzServer(t *testing.T, sessions SessionResolver) *echo.Echo {
 		t.Fatalf("signer: %v", err)
 	}
 	svc := auth_oauth.NewService(authCodeClientStore{}, newMemCodes(), fakePeople{}, signer,
-		"http://localhost:8100", time.Hour, time.Minute)
+		"http://localhost:4020", time.Hour, time.Minute)
 	e := echo.New()
 	RegisterRoutes(e.Group(""), Deps{
 		Service:       svc,
 		DefaultTenant: devTenant,
 		Sessions:      sessions,
-		LoginURL:      "http://localhost:3004/login",
+		LoginURL:      "http://localhost:4110/login",
 	})
 	return e
 }
@@ -201,8 +201,8 @@ func TestAuthorizeBouncesToLoginWithoutSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bad Location: %v", err)
 	}
-	if loc.Host != "localhost:3004" || loc.Path != "/login" {
-		t.Errorf("login redirect = %s%s, want localhost:3004/login", loc.Host, loc.Path)
+	if loc.Host != "localhost:4110" || loc.Path != "/login" {
+		t.Errorf("login redirect = %s%s, want localhost:4110/login", loc.Host, loc.Path)
 	}
 	if loc.Query().Get("return_to") == "" {
 		t.Error("login redirect missing return_to")

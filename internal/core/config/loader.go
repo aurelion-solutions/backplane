@@ -31,6 +31,10 @@ func Load(sm secretmanagers.Manager) (*Settings, error) {
 	if err != nil {
 		return nil, err
 	}
+	httpCfg, err := loadHTTP(sm)
+	if err != nil {
+		return nil, err
+	}
 	cart, err := loadCartridges(sm)
 	if err != nil {
 		return nil, err
@@ -39,7 +43,7 @@ func Load(sm secretmanagers.Manager) (*Settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	oauthCfg, err := loadOAuth(sm)
+	oauthCfg, err := loadOAuth(sm, httpCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -63,10 +67,15 @@ func Load(sm secretmanagers.Manager) (*Settings, error) {
 	if err != nil {
 		return nil, err
 	}
+	workersCfg, err := loadWorkers(sm)
+	if err != nil {
+		return nil, err
+	}
 	return &Settings{
 		Postgres:   pg,
 		RabbitMQ:   rmq,
 		App:        app,
+		HTTP:       httpCfg,
 		Cartridges: cart,
 		LLM:        llmCfg,
 		OAuth:      oauthCfg,
@@ -75,6 +84,7 @@ func Load(sm secretmanagers.Manager) (*Settings, error) {
 		Connectors: connCfg,
 		ITSM:       itsmCfg,
 		Workflows:  workflowsCfg,
+		Workers:    workersCfg,
 	}, nil
 }
 

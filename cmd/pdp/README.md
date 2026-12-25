@@ -76,9 +76,10 @@ the same translation in their own `buildFacts`.
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `AURELION_PDP_INSTANCE_ID` | yes | — | unique per replica; surfaced in logs |
-| `AURELION_PDP_HTTP_ADDR` | no | `:8100` | HTTP bind |
 | secret manager | yes | — | as for `cmd/backplane`: see `internal/platform/secretmanagers` |
+
+In its logs and on `/healthz` it goes by its host — in Kubernetes, the
+pod — and process id. It listens on `http.pdp_addr` of the settings, `:8100` when they say nothing.
 
 ## Why a separate process
 

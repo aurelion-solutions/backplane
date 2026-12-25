@@ -58,7 +58,7 @@ func newSvc(t *testing.T) (*Service, *memTokens, *capturingDelivery) {
 	}}
 	tokens := &memTokens{m: map[string]*StoredToken{}}
 	del := &capturingDelivery{}
-	return NewService(users, tokens, del, "http://localhost:3004/login/magic", time.Minute), tokens, del
+	return NewService(users, tokens, del, "http://localhost:4110/login/magic", time.Minute), tokens, del
 }
 
 func TestStartVerifyRoundtrip(t *testing.T) {
@@ -68,7 +68,7 @@ func TestStartVerifyRoundtrip(t *testing.T) {
 	if err := svc.Start(context.Background(), tenant, "alex@example.com", ""); err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	if !strings.HasPrefix(del.link, "http://localhost:3004/login/magic?token=") {
+	if !strings.HasPrefix(del.link, "http://localhost:4110/login/magic?token=") {
 		t.Fatalf("bad link: %q", del.link)
 	}
 	sub, err := svc.Verify(context.Background(), tenant, tokenFromLink(del.link))

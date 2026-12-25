@@ -82,7 +82,7 @@ func (e sentinel) Error() string { return e.s }
 func newServer(t *testing.T) (*echo.Echo, *memStore, uuid.UUID) {
 	t.Helper()
 	wa, err := webauthn.New(&webauthn.Config{
-		RPID: "localhost", RPDisplayName: "Test", RPOrigins: []string{"http://localhost:3004"},
+		RPID: "localhost", RPDisplayName: "Test", RPOrigins: []string{"http://localhost:4110"},
 	})
 	if err != nil {
 		t.Fatalf("webauthn: %v", err)

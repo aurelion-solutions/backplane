@@ -25,7 +25,7 @@ func askSignIn(t *testing.T, sessions fakeSessions, method, sid, secret string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := auth_oauth.NewService(fakeStore{}, nil, fakePeople{}, signer, "http://localhost:8100", time.Hour, time.Minute)
+	svc := auth_oauth.NewService(fakeStore{}, nil, fakePeople{}, signer, "http://localhost:4020", time.Hour, time.Minute)
 	e := echo.New()
 	RegisterRoutes(e.Group(""), Deps{Service: svc, DefaultTenant: devTenant, Sessions: sessions})
 	req := httptest.NewRequestWithContext(context.Background(), method, "/sign-ins/"+sid, nil)

@@ -133,7 +133,7 @@ func publicClient(id string) cartridges.ClientManifest {
 	return cartridges.ClientManifest{
 		ClientID: id, Name: id, Type: "public",
 		GrantTypes: []string{"authorization_code"}, Scopes: []string{"openid"},
-		RedirectURIs: []string{"http://localhost:3004/callback"},
+		RedirectURIs: []string{"http://localhost:4110/callback"},
 	}
 }
 

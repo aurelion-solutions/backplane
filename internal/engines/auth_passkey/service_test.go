@@ -72,7 +72,7 @@ func newSvc(t *testing.T, store CredentialStore) *Service {
 	wa, err := webauthn.New(&webauthn.Config{
 		RPID:          "localhost",
 		RPDisplayName: "Test",
-		RPOrigins:     []string{"http://localhost:3004"},
+		RPOrigins:     []string{"http://localhost:4110"},
 	})
 	if err != nil {
 		t.Fatalf("webauthn config: %v", err)

@@ -111,7 +111,6 @@ import (
 )
 
 const (
-	httpAddr        = ":8000"
 	logLevel        = "info"
 	storageProvider = "file"
 )
@@ -134,10 +133,6 @@ func main() {
 
 func printBanner() {
 	fmt.Println("backplane — Aurelion API composition root")
-	fmt.Println()
-	fmt.Printf("  HTTP listening on %s\n", httpAddr)
-	fmt.Printf("  curl localhost%s/healthz\n", httpAddr)
-	fmt.Printf("  curl localhost%s/api/v0/applications\n", httpAddr)
 	fmt.Println()
 }
 
@@ -741,8 +736,8 @@ func run(log *slog.Logger) error {
 
 	serveErr := make(chan error, 1)
 	go func() {
-		log.Info("http listening", slog.String("addr", httpAddr))
-		if err := e.Start(httpAddr); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Info("http listening", slog.String("addr", settings.HTTP.BackplaneAddr))
+		if err := e.Start(settings.HTTP.BackplaneAddr); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serveErr <- err
 		}
 		close(serveErr)

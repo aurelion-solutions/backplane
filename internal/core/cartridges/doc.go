@@ -4,8 +4,8 @@
 
 // Package cartridges is the source-agnostic provider for the cartridges,
 // which live outside the backplane git repo (default:
-// ../cartridges relative to backplane root, overridable via
-// AURELION_CARTRIDGES_ROOT).
+// ../cartridges relative to backplane root, `cartridges.root` of the
+// settings says another).
 //
 // A cartridge is a directory of static files; where it stands says what it
 // is and whose:

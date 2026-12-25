@@ -181,6 +181,15 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking — nothing is configured by environment variables but the way to the secret store.** What they said is
+  in the settings:
+  - `AURELION_PDP_HTTP_ADDR`, `AURELION_INFERENCE_GATEWAY_HTTP_ADDR` → `http.pdp_addr`, `http.inference_gateway_addr`,
+    and `http.backplane_addr` beside them. Without the section: `:8100`, `:8090`, `:8000`.
+  - `AURELION_CARTRIDGES_ROOT` → `cartridges.root`; `AURELION_OAUTH_ISSUER` → `oauth.issuer`;
+    `AURELION_MAIL_PROVIDER` → `mail.provider`.
+  - `AURELION_WORKER_SLOTS`, `AURELION_WORKER_TAGS` → `workers.<name>`, the worker started as `worker <name>`.
+  - `AURELION_PDP_INSTANCE_ID`, `AURELION_INGESTER_INSTANCE_ID` are gone: a process goes by its host and process id.
+- The default issuer is Glyph at `http://localhost:4110`; the local example listens on `:4010` and `:4020`.
 - **Breaking — a product sees only its own workflows.** `GET /workflows/{name}`, `POST /workflows/{name}/runs`, `GET /workflow-runs/{id}`, its `/cancel` and `/again`, and `POST /workflow-steps/{id}/decision` answer `404` to a product the workflow or run is not shown to; `?product=` of `GET /workflows`, `/workflow-runs` and `/workflow-steps` is always the asking product's own. The platform's own clients — `studio`, `cli`, `break-glass` — see every one.
 - **Breaking — Glyph's OAuth client is `glyph`**, like every product's by the product's name alone; its secret is `glyph_client_secret`. Migration `20261222110000_glyph_client` moves the client, the roles people hold in it and what it owns to the new name.
 - **Breaking — a cartridge's place says what it is.** Under the cartridges root stand `shared/` (for every customer) and `clients/<customer>/` (for one), each with the shelves `platform`, `products`, `apps`, `checks` and `frameworks`. An id is the place joined by dots: `checks.identity`, `products.lens`, `acme.checks.identity`. `GET /cartridges` tells `customer`, `kind` and `name` too. A folder off the shelves is an error.

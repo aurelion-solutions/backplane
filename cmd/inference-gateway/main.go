@@ -26,8 +26,9 @@
 // factory → serve. It needs no Postgres, RabbitMQ, or cartridges — the
 // gateway is pure transport over the llm platform.
 //
-// Optional env (defaults shown):
-//   - AURELION_INFERENCE_GATEWAY_HTTP_ADDR (:8090) — HTTP bind address.
+// It listens on `http.inference_gateway_addr` of the settings.
+//
+// Env:
 //   - AURELION_SECRET_PROVIDER, required
 //   - AURELION_SECRETS_FILE, required for the file provider
 package main
@@ -53,8 +54,7 @@ import (
 )
 
 const (
-	logLevel        = "info"
-	defaultHTTPAddr = ":8090"
+	logLevel = "info"
 )
 
 func main() {
@@ -106,7 +106,7 @@ func run(log *slog.Logger) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	addr := envOr("AURELION_INFERENCE_GATEWAY_HTTP_ADDR", defaultHTTPAddr)
+	addr := settings.HTTP.InferenceGatewayAddr
 	e := webserver.New(webserver.Config{
 		Debug:            settings.App.Debug,
 		CORSAllowOrigins: settings.App.CORSAllowOrigins,
@@ -153,11 +153,4 @@ func registerHealthRoute(e *echo.Echo, cfg config.LLM) {
 		}
 		return c.JSON(http.StatusOK, body)
 	})
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }

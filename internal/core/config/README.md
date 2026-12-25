@@ -15,20 +15,22 @@ One file per section. Each section has a `Default<X>()` and a
 |---|---|---|
 | `settings.go` | `Settings` aggregate + `Loader` | — |
 | `loader.go` | `Load()` + `decodeOptional` helper | — |
-| `app.go` | `App` (process-level metadata) | env → secret → default |
-| `postgres.go` | `Postgres` (DSN bits) | env → secret → default |
-| `rabbitmq.go` | `RabbitMQ` (broker URL + exchanges) | env → secret → default |
-| `cartridges.go` | `Cartridges` (provider + root) | `AURELION_CARTRIDGES_ROOT` → secret `cartridges` → default `../cartridges` |
+| `app.go` | `App` (process-level metadata) | secret → default |
+| `http.go` | `HTTP` (where the API, pdp and the inference gateway listen) | secret `http` → default `:8000`, `:8100`, `:8090` |
+| `postgres.go` | `Postgres` (DSN bits) | secret → default |
+| `rabbitmq.go` | `RabbitMQ` (broker URL + exchanges) | secret → default |
+| `cartridges.go` | `Cartridges` (provider + root) | secret `cartridges` → default `../cartridges` |
 | `itsm.go` | `ITSM` (who keeps the incidents) | secret `itsm` → default: the backplane itself |
 | `workflows.go` | `Workflows` (the secrets a workflow's file names) | secret `workflows` → default: none |
+| `workers.go` | `Workers` (the kinds of `cmd/worker`: slots, labels) | secret `workers` → default: one, 4 slots, no labels |
 
 ## Contracts
 
 - `Settings` is a plain struct — no methods. Pass it down by value.
 - Loaders are **fail-closed**: a malformed secret blob aborts boot.
   Missing optional secrets fall back to defaults.
-- Env vars override secret values. Defaults are the lowest tier and
-  exist so local dev runs with zero configuration.
+- Nothing here is read from the environment: it says only where the
+  secret store is (`platform/secretmanagers`).
 
 ## What this package does not own
 

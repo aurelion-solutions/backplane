@@ -28,12 +28,12 @@ state, and writes only new / changed records into the lake. Emits
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `AURELION_INGESTER_INSTANCE_ID` | yes | — | Unique per replica; surfaced in logs and as the AMQP consumer tag. Boot fails without it. |
 | `AURELION_SECRET_PROVIDER` | yes | — | Secret backend selector. |
 | `AURELION_SECRETS_FILE` | for `file` | — | File-backend path. |
 
 Everything else (PG DSN, MQ URL, exchange names, lake root) comes
-from the secret manager via `core/config`.
+from the secret manager via `core/config`. In its logs a replica goes by
+its host — in Kubernetes, the pod — and process id.
 
 ## Multi-replica
 

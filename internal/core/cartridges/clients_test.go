@@ -31,7 +31,7 @@ name: Demo SPA
 type: public
 grant_types: [authorization_code]
 scopes: [openid, profile]
-redirect_uris: [http://localhost:3004/callback]
+redirect_uris: [http://localhost:4110/callback]
 `)
 	writeClient(t, dir, ".old.client.yaml", "client_id: ignored\n")
 	writeClient(t, dir, "manifest.yaml", "id: glyph\n")
@@ -48,7 +48,7 @@ redirect_uris: [http://localhost:3004/callback]
 	if !ok {
 		t.Fatal("glyph-spa missing")
 	}
-	if c.Type != "public" || len(c.GrantTypes) != 1 || c.RedirectURIs[0] != "http://localhost:3004/callback" {
+	if c.Type != "public" || len(c.GrantTypes) != 1 || c.RedirectURIs[0] != "http://localhost:4110/callback" {
 		t.Fatalf("bad manifest: %+v", c)
 	}
 }

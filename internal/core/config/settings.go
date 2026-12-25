@@ -12,6 +12,8 @@
 //	postgres.go   Postgres section
 //	rabbitmq.go   RabbitMQ section
 //	app.go        App section
+//	http.go       HTTP section
+//	workers.go    Workers section
 //	<name>.go     each future section goes in its own file
 //
 // Adding a section: create <name>.go with a struct, Default<Name>(),
@@ -27,6 +29,7 @@ type Settings struct {
 	Postgres   Postgres
 	RabbitMQ   RabbitMQ
 	App        App
+	HTTP       HTTP
 	Cartridges Cartridges
 	LLM        LLM
 	OAuth      OAuth
@@ -35,4 +38,5 @@ type Settings struct {
 	Connectors Connectors
 	ITSM       ITSM
 	Workflows  Workflows
+	Workers    Workers
 }

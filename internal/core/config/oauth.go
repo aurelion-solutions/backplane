@@ -5,8 +5,6 @@
 package config
 
 import (
-	"os"
-
 	"github.com/aurelion-solutions/backplane/internal/platform/secretmanagers"
 )
 
@@ -20,10 +18,9 @@ import (
 // never reached directly by a browser or a relying party.
 //
 // Resolution priority:
-//  1. AURELION_OAUTH_ISSUER env var (issuer only)
-//  2. secret "oauth" → JSON {"issuer","jwks_url","access_token_ttl_seconds",
+//  1. secret "oauth" → JSON {"issuer","jwks_url","access_token_ttl_seconds",
 //     "signing_key_pem"}
-//  3. DefaultOAuth()
+//  2. DefaultOAuth()
 //
 // SigningKeyPEM is an optional PKCS#8 / PKCS#1 RSA private key in PEM
 // form. When empty the engine generates an ephemeral key at boot — fine
@@ -51,25 +48,23 @@ type OAuth struct {
 }
 
 // DefaultOAuth points the issuer at Glyph's dev origin (the IdP's public
-// face) and issues one-hour access tokens / one-minute authorization codes.
-func DefaultOAuth() OAuth {
+// face), looks for pdp's keys on this machine, and issues one-hour access
+// tokens / one-minute authorization codes.
+func DefaultOAuth(h HTTP) OAuth {
 	return OAuth{
-		Issuer:             "http://localhost:3004",
+		Issuer:             "http://localhost:4110",
 		AccessTokenTTLSecs: 3600,
 		AuthCodeTTLSecs:    60,
-		LoginURL:           "http://localhost:3004/login",
+		LoginURL:           "http://localhost:4110/login",
 		DisplayName:        "Aurelion Glyph",
-		JWKSURL:            "http://localhost:8100/jwks.json",
+		JWKSURL:            h.pdpOnThisMachine() + "/jwks.json",
 	}
 }
 
-func loadOAuth(sm secretmanagers.Manager) (OAuth, error) {
-	o := DefaultOAuth()
+func loadOAuth(sm secretmanagers.Manager, h HTTP) (OAuth, error) {
+	o := DefaultOAuth(h)
 	if err := decodeOptional(sm, "oauth", &o); err != nil {
 		return OAuth{}, err
-	}
-	if v := os.Getenv("AURELION_OAUTH_ISSUER"); v != "" {
-		o.Issuer = v
 	}
 	return o, nil
 }

@@ -33,11 +33,9 @@ run:
 # Output from all binaries interleaves; Ctrl+C kills the whole group.
 # migrate is a one-shot tool, not a long-running process — skipped here.
 # One shell command on purpose: macOS ships GNU make 3.81, which ignores
-# .ONESHELL, so separate recipe lines would lose the exports and the trap.
+# .ONESHELL, so separate recipe lines would lose the trap.
 run-all: build
 	@trap 'kill 0' SIGINT SIGTERM; \
-	export AURELION_INGESTER_INSTANCE_ID=$${AURELION_INGESTER_INSTANCE_ID:-ingester-dev}; \
-	export AURELION_PDP_INSTANCE_ID=$${AURELION_PDP_INSTANCE_ID:-pdp-dev}; \
 	for c in backplane worker ingester pdp inference-gateway log-siem-transmitter log-dev-projector; do \
 		echo "→ starting $$c"; \
 		./bin/$$c & \

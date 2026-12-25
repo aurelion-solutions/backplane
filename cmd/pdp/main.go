@@ -11,14 +11,13 @@
 //
 // On boot pdp:
 //  1. Loads config through the secret manager, as every binary does
-//     (internal/platform/secretmanagers). Refuses to start without
-//     AURELION_PDP_INSTANCE_ID.
+//     (internal/platform/secretmanagers).
 //  2. Connects to Postgres (clients, sessions, factors, codes) and
 //     RabbitMQ (the events it emits).
 //  3. Loads the policies from the cartridges into the policy store,
 //     prepares them with the cedar handler, and reloads them whenever
 //     the cartridges change.
-//  4. Serves HTTP on :8100.
+//  4. Serves HTTP on `http.pdp_addr` of the settings.
 //
 // HTTP surface:
 //   - GET /healthz — instance, cartridges root, policies per mechanism.
@@ -38,8 +37,6 @@
 // survive a restart.
 //
 // Env:
-//   - AURELION_PDP_INSTANCE_ID (required) — unique per replica.
-//   - AURELION_PDP_HTTP_ADDR (default :8100) — HTTP bind address.
 //   - the secret manager's own, as for cmd/backplane.
 package main
 
@@ -55,7 +52,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -101,8 +97,7 @@ import (
 )
 
 const (
-	logLevel        = "info"
-	defaultHTTPAddr = ":8100"
+	logLevel = "info"
 )
 
 func main() {
@@ -119,16 +114,14 @@ func printBanner() {
 	fmt.Println()
 	fmt.Println("  Sign-in, the OAuth server and AuthZen access decisions.")
 	fmt.Println()
-	fmt.Println("  Required: AURELION_PDP_INSTANCE_ID")
-	fmt.Println()
 }
 
 func run(log *slog.Logger) error {
 	_ = godotenv.Load()
 
-	instanceID := strings.TrimSpace(os.Getenv("AURELION_PDP_INSTANCE_ID"))
-	if instanceID == "" {
-		return errors.New("AURELION_PDP_INSTANCE_ID is required")
+	instanceID, err := wiring.InstanceName()
+	if err != nil {
+		return err
 	}
 	log = log.With(slog.String("instance_id", instanceID))
 
@@ -219,7 +212,7 @@ func run(log *slog.Logger) error {
 		runPreparePoller(ctx, store, dispatcher, cartridges.DefaultPollInterval, log)
 	}()
 
-	addr := envOr("AURELION_PDP_HTTP_ADDR", defaultHTTPAddr)
+	addr := settings.HTTP.PDPAddr
 	e := webserver.New(webserver.Config{
 		Debug:            settings.App.Debug,
 		CORSAllowOrigins: settings.App.CORSAllowOrigins,
@@ -285,7 +278,7 @@ func run(log *slog.Logger) error {
 	// Transactional email backend (internal/platform/mail). The active
 	// profile is chosen by name from a set (same shape as LLM): default
 	// "dev-file" writes sign-in links to the outbox file; flip to an "smtp"
-	// / hosted-provider profile via the "mail" secret or AURELION_MAIL_PROVIDER.
+	// / hosted-provider profile via the "mail" secret.
 	// The sender name is the profile's — the deploying operator's identity.
 	mailSender, mailFrom, err := wiring.Mail(settings.Mail)
 	if err != nil {
@@ -468,13 +461,6 @@ func runPreparePoller(
 			log.Warn("prepare poll failure", slog.Any("err", err))
 		}
 	}
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }
 
 // devTenant scopes token requests until per-tenant issuer resolution

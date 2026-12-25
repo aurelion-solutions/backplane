@@ -47,7 +47,7 @@ func newServer(t *testing.T) *echo.Echo {
 	if err != nil {
 		t.Fatalf("signer: %v", err)
 	}
-	svc := auth_oauth.NewService(fakeStore{}, nil, nil, signer, "http://localhost:8100", time.Hour, time.Minute)
+	svc := auth_oauth.NewService(fakeStore{}, nil, nil, signer, "http://localhost:4020", time.Hour, time.Minute)
 	e := echo.New()
 	RegisterRoutes(e.Group(""), Deps{Service: svc, DefaultTenant: devTenant})
 	return e
@@ -178,7 +178,7 @@ func TestMetadata(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &md); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if md.TokenEndpoint != "http://localhost:8100/token" || md.JwksURI != "http://localhost:8100/jwks.json" {
+	if md.TokenEndpoint != "http://localhost:4020/token" || md.JwksURI != "http://localhost:4020/jwks.json" {
 		t.Fatalf("metadata = %+v", md)
 	}
 }

@@ -6,7 +6,8 @@
 #
 # Settings come from the secret store (AURELION_SECRET_PROVIDER,
 # AURELION_SECRETS_FILE); the cartridges are read from
-# AURELION_CARTRIDGES_ROOT, mounted beside the image, not built into it.
+# `cartridges.root` of the settings, /cartridges unless it says otherwise,
+# mounted beside the image, not built into it.
 FROM golang:1.27 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends g++ \
     && rm -rf /var/lib/apt/lists/*

@@ -6,7 +6,6 @@ package config
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/aurelion-solutions/backplane/internal/platform/secretmanagers"
 )
@@ -17,13 +16,11 @@ import (
 // Same shape as LLM: a set of named profiles plus the active one. A
 // profile names a `backend` (the platform/mail implementation —
 // "file" / "smtp" / "resend" / …) and carries its coordinates; switching
-// providers is a one-line change of the active name (or the
-// AURELION_MAIL_PROVIDER env override), no code change.
+// providers is a one-line change of the active name, no code change.
 //
 // Resolution priority:
-//  1. AURELION_MAIL_PROVIDER env var (active profile name only)
-//  2. secret "mail" → JSON {"provider","profiles":{...}}
-//  3. DefaultMail() — a single "dev-file" profile (links to the outbox file)
+//  1. secret "mail" → JSON {"provider","profiles":{...}}
+//  2. DefaultMail() — a single "dev-file" profile (links to the outbox file)
 type Mail struct {
 	// Provider is the active named entry in Profiles used by default.
 	Provider string `json:"provider"`
@@ -87,9 +84,6 @@ func loadMail(sm secretmanagers.Manager) (Mail, error) {
 	m := DefaultMail()
 	if err := decodeOptional(sm, "mail", &m); err != nil {
 		return Mail{}, err
-	}
-	if v := os.Getenv("AURELION_MAIL_PROVIDER"); v != "" {
-		m.Provider = v
 	}
 	return m, nil
 }

@@ -93,7 +93,7 @@ func TestBuildMIMEMultipart(t *testing.T) {
 func TestBuildMIMEPlain8bitKeepsLinkRaw(t *testing.T) {
 	// The dev file backend renders without quoted-printable so a long link
 	// is neither '='-escaped nor soft-wrapped — it copies/pastes intact.
-	link := "http://localhost:3004/login/magic?token=pxUOLduaTiltObykMxfaY8hcNQEvPIfLybA3dqq-X8Q"
+	link := "http://localhost:4110/login/magic?token=pxUOLduaTiltObykMxfaY8hcNQEvPIfLybA3dqq-X8Q"
 	msg := Message{
 		From:    Address{Email: "no-reply@example.com"},
 		To:      []Address{{Email: "u@example.com"}},

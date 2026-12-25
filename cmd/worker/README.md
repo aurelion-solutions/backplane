@@ -10,7 +10,7 @@ it, and keeps the answer. It starts no run and reads no workflow files.
   Each is registered in `main.go`; at start the worker writes the list
   to `workflow_actions`, so the backplane knows what a step may call.
 - Horizontally scalable. Run N processes; each carries out up to
-  `AURELION_WORKER_SLOTS` steps at once. They share one line of steps,
+  `slots` steps at once. They share one line of steps,
   and `SELECT … FOR UPDATE SKIP LOCKED` gives a step to one of them.
 - A producer of events. Actions publish to `au.events` through
   `ActionContext.Events`. The answer to a run's last step ends the run,
@@ -38,8 +38,6 @@ to finish.
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `AURELION_WORKER_SLOTS` | no | `4` | Steps at once. Keep it under the PG pool size. |
-| `AURELION_WORKER_TAGS` | no | empty | The worker's labels, comma-separated, e.g. `mail,site=fra-1`. A step with `worker: site=fra-1` goes only to a worker with that label; a step without one goes to any. |
 | `AURELION_SECRET_PROVIDER` | yes | — | Secret backend selector. |
 | `AURELION_SECRETS_FILE` | for `file` | — | File-backend path. |
 
@@ -49,7 +47,24 @@ needs:
 
 | Section | For |
 |---|---|
+| `workers` | what kinds of worker there are, below |
 | `mail` | `mail.send` |
 | `itsm` | `incidents.*`, when another system keeps the incidents |
 | `workflows.secrets` | `${secrets.X}` in the args of `http.request` |
 | `connectors.signing_key_b64` | `connectors.send`; without it the step fails and says so |
+
+## Kinds of worker
+
+`worker <name>` is the worker `workers.<name>` of the settings; without a
+name it is `default`, which needs no entry.
+
+```json
+"workers": {
+  "default": { "slots": 4 },
+  "mail": { "slots": 2, "tags": ["mail", "site=fra-1"] }
+}
+```
+
+- `slots`: steps at once, 4 when not said. Keep it under the PG pool size.
+- `tags`: the worker's labels. A step with `worker: site=fra-1` goes only
+  to a worker with that label; a step without one goes to any.

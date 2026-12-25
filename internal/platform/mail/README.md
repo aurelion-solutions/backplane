@@ -96,8 +96,7 @@ constructor reads only the fields it needs. Safe for concurrent use.
 
 The selecting config (`core/config.Mail`) mirrors LLM: a set of named
 **profiles** plus the active one, so an operator defines several mail
-setups and flips between them by name (or the `AURELION_MAIL_PROVIDER`
-env override) with no code change.
+setups and flips between them by name with no code change.
 
 ## What this package does NOT do
 
